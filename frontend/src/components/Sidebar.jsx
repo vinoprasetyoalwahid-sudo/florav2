@@ -3,10 +3,13 @@ import {
   Camera,
   ChartNoAxesCombined,
   Droplets,
+  Menu,
   Radio,
   Settings,
   Sprout,
+  X,
 } from 'lucide-react'
+import { useState } from 'react'
 import StatusBadge from './StatusBadge.jsx'
 
 const items = [
@@ -32,8 +35,33 @@ function connectionLabel(status, kind) {
 }
 
 export default function Sidebar({ activePage, onNavigate, apiStatus, mqttStatus }) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const activeLabel = items.find(({ id }) => id === activePage)?.label || 'Overview'
+
   return (
-    <aside className="sidebar">
+    <aside
+      className={`sidebar ${mobileMenuOpen ? 'mobile-menu-open' : ''}`}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') setMobileMenuOpen(false)
+      }}
+    >
+      <div className="mobile-nav-header">
+        <div className="mobile-nav-brand">
+          <img src="/flora-logo.png" alt="FLORA" />
+        </div>
+        <span className="mobile-nav-page" aria-live="polite">{activeLabel}</span>
+        <button
+          type="button"
+          className="mobile-menu-toggle"
+          onClick={() => setMobileMenuOpen((open) => !open)}
+          aria-label={mobileMenuOpen ? 'Tutup navigasi' : 'Buka navigasi'}
+          aria-expanded={mobileMenuOpen}
+          aria-controls="primary-navigation"
+        >
+          {mobileMenuOpen ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
+        </button>
+      </div>
+
       <div className="brand-block">
         <div className="brand-mark"><img src="/flora-logo.png" alt="FLORA" /></div>
         <div className="brand-copy">
@@ -42,12 +70,15 @@ export default function Sidebar({ activePage, onNavigate, apiStatus, mqttStatus 
       </div>
 
       <div className="nav-kicker">Workspace</div>
-      <nav className="side-nav" aria-label="Navigasi utama">
+      <nav id="primary-navigation" className="side-nav" aria-label="Navigasi utama">
         {items.map(({ id, label, icon: Icon }) => (
           <button
             className={`nav-item ${activePage === id ? 'active' : ''}`}
             key={id}
-            onClick={() => onNavigate(id)}
+            onClick={() => {
+              onNavigate(id)
+              setMobileMenuOpen(false)
+            }}
             aria-current={activePage === id ? 'page' : undefined}
           >
             <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
