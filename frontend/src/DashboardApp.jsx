@@ -6,14 +6,22 @@ import Overview from './pages/Overview.jsx'
 import PlantMonitoring from './pages/PlantMonitoring.jsx'
 import AiVision from './pages/AiVision.jsx'
 import Irrigation from './pages/Irrigation.jsx'
+import RobotControl from './pages/RobotControl.jsx'
 import History from './pages/History.jsx'
 import Settings from './pages/Settings.jsx'
 import useMqtt from './lib/useMqtt.js'
 
-const mqttDataTopic = import.meta.env.VITE_MQTT_DATA_TOPIC || 'grenvis/sensor/data'
-const mqttStatusTopic = import.meta.env.VITE_MQTT_STATUS_TOPIC || 'grenvis/sensor/status'
-const mqttControlTopic = import.meta.env.VITE_MQTT_CONTROL_TOPIC || 'grenvis/device/control'
-const defaultMqttTopics = import.meta.env.VITE_MQTT_TOPICS || [mqttDataTopic, mqttStatusTopic, 'grenvis/vision/data'].join('\n')
+const mqttDataTopic = import.meta.env.VITE_MQTT_DATA_TOPIC || 'florav2/telemetry'
+const mqttStatusTopic = import.meta.env.VITE_MQTT_STATUS_TOPIC || 'florav2/status'
+const mqttVisionTopic = import.meta.env.VITE_MQTT_VISION_TOPIC || 'florav2/vision'
+const mqttAlertTopic = import.meta.env.VITE_MQTT_ALERT_TOPIC || 'florav2/alert'
+const mqttControlTopic = import.meta.env.VITE_MQTT_CONTROL_TOPIC || 'florav2/control'
+const defaultMqttTopics = import.meta.env.VITE_MQTT_TOPICS || [
+  mqttDataTopic,
+  mqttStatusTopic,
+  mqttVisionTopic,
+  mqttAlertTopic,
+].join('\n')
 
 function currentTime() {
   return new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date())
@@ -83,6 +91,16 @@ export default function DashboardApp({ onBackToLanding }) {
       mqttControlTopic={mqttControlTopic}
       mqttDataTopic={mqttDataTopic}
       mqttStatusTopic={mqttStatusTopic}
+    />,
+    control: <RobotControl
+      mqttStatus={mqtt.status}
+      mqttMessages={mqtt.messages}
+      mqttPublish={mqtt.publish}
+      mqttControlTopic={mqttControlTopic}
+      mqttDataTopic={mqttDataTopic}
+      mqttStatusTopic={mqttStatusTopic}
+      mqttVisionTopic={mqttVisionTopic}
+      mqttAlertTopic={mqttAlertTopic}
     />,
     history: <History />,
     settings: <Settings

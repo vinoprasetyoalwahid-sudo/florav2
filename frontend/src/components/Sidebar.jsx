@@ -7,6 +7,7 @@ import {
   Menu,
   Radio,
   Settings,
+  SlidersHorizontal,
   Sprout,
   X,
 } from 'lucide-react'
@@ -18,6 +19,7 @@ const items = [
   { id: 'plants', label: 'Plant Monitoring', icon: Sprout },
   { id: 'vision', label: 'AI Vision', icon: Camera },
   { id: 'irrigation', label: 'Irrigation System', icon: Droplets },
+  { id: 'control', label: 'Robot Control', icon: SlidersHorizontal },
   { id: 'history', label: 'History & Analytics', icon: ChartNoAxesCombined },
   { id: 'settings', label: 'System Settings', icon: Settings },
 ]

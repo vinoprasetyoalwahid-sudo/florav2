@@ -987,6 +987,68 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .manual-secondary-actions { align-items: flex-start; flex-direction: column; }
 }
 
+.soil-scale span.is-filled { background: linear-gradient(90deg, #5da365, #3a8ea8); }
+.pump-visual__ring.is-active { color: #28749b; background: #e0f3fa; border-color: #9ed5e8; box-shadow: 0 0 0 6px rgba(83, 164, 189, .18); }
+.mode-switch button.is-selected { color: #265536; background: #fff; box-shadow: 0 2px 6px rgba(38, 77, 45, .08); }
+
+/* FLORA v2 Robot Control Page */
+.robot-hero { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 165px; padding: 22px 26px; overflow: hidden; color: #f5fbf1; background: linear-gradient(112deg, rgba(22, 58, 43, .97), rgba(45, 99, 73, .90)); border: 1px solid rgba(255,255,255,.57); border-radius: 22px; box-shadow: var(--shadow); }
+.robot-hero .section-eyebrow { color: #c5e4ba; }
+.robot-hero h2 { margin: 10px 0 7px; color: #fff; font-family: Georgia, "Times New Roman", serif; font-size: clamp(28px, 3vw, 36px); font-weight: 500; letter-spacing: -.04em; line-height: 1; }
+.robot-hero h2 em { color: #bfe89a; font-weight: 500; }
+.robot-hero p { max-width: 520px; margin: 0; color: #d0e2d1; font-size: 9px; line-height: 1.65; }
+.robot-hero__actions { display: grid; justify-items: end; gap: 8px; flex: 0 0 auto; }
+.estop-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 0 18px; color: #fff; background: linear-gradient(115deg, #df3c32, #b42620); border: 1px solid rgba(255,255,255,.28); border-radius: 13px; font-size: 11px; font-weight: 760; letter-spacing: .04em; box-shadow: 0 10px 22px rgba(164, 34, 28, .3); cursor: pointer; }
+.estop-button:hover:not(:disabled) { transform: translateY(-1px); background: linear-gradient(115deg, #c92d24, #9c1e19); }
+.estop-button:disabled { opacity: .55; cursor: not-allowed; }
+.robot-hero__dispatch { color: #dcecd8; font-size: 8px; }
+.emergency-banner { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 18px; color: #8c231c; background: linear-gradient(120deg, #ffeae6, #ffd8d1); border: 1px solid #f0b2a8; border-radius: 16px; }
+.emergency-banner__copy { display: flex; align-items: center; gap: 12px; }
+.emergency-banner__copy > div { display: grid; gap: 3px; }
+.emergency-banner__copy strong { font-size: 11px; }
+.emergency-banner__copy span { font-size: 9px; color: #7a332d; }
+.robot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.robot-card { display: grid; gap: 12px; align-content: start; }
+.robot-card--wide { grid-column: 1 / -1; }
+.virtual-pos-panel { display: grid; gap: 9px; padding: 12px 14px; background: rgba(248, 252, 246, .75); border: 1px solid rgba(117, 157, 105, .24); border-radius: 14px; }
+.virtual-pos-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 9px; color: #56725c; }
+.virtual-pos-header strong { font-size: 12px; color: #274c32; }
+.virtual-pos-header small { color: #7e9282; font-weight: 500; }
+.virtual-pos-track { height: 10px; overflow: hidden; background: rgba(117, 157, 105, .16); border-radius: 99px; }
+.virtual-pos-fill { height: 100%; min-width: 2px; background: linear-gradient(90deg, #6bb35d, #3a8ea8); border-radius: 99px; transition: width .25s ease; }
+.virtual-pos-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.limit-pill-group { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; padding: 6px 10px; background: rgba(255,255,255,.75); border: 1px solid rgba(117, 157, 105, .2); border-radius: 10px; }
+.servo-control-row, .servo-ref-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.servo-control-row .button, .servo-ref-row .button { flex: 1; min-width: 96px; }
+.servo-speed-box { display: grid; gap: 7px; padding: 10px 12px; background: rgba(246, 250, 243, .8); border: 1px solid rgba(206, 224, 198, .75); border-radius: 12px; }
+.servo-speed-box label { display: flex; justify-content: space-between; font-size: 9px; color: #55705a; }
+.servo-speed-box small { color: #849688; font-weight: 500; }
+.servo-speed-controls { display: flex; align-items: center; gap: 10px; }
+.servo-speed-controls input[type="range"] { flex: 1; accent-color: #4c955a; }
+.teach-button-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; }
+.flame-channel-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+.flame-pill { display: grid; justify-items: center; gap: 4px; padding: 8px 6px; text-align: center; color: #396b45; background: rgba(235, 246, 232, .85); border: 1px solid rgba(173, 211, 165, .65); border-radius: 11px; font-size: 8px; }
+.flame-pill.is-alert { color: #b42e25; background: #ffeae6; border-color: #efada4; font-weight: 700; }
+.camera-mini-status { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid rgba(56, 94, 64, .1); color: #677e6c; font-size: 8px; }
+.camera-mini-status span { display: flex; align-items: center; gap: 6px; }
+.plant-slot-list { display: grid; gap: 8px; }
+.plant-slot-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: rgba(246, 250, 243, .85); border: 1px solid rgba(211, 228, 204, .78); border-radius: 12px; }
+.plant-slot-info { display: grid; gap: 2px; min-width: 0; }
+.plant-slot-info strong { color: #2b4e34; font-size: 10px; }
+.plant-slot-info small { color: #708474; font-size: 8px; }
+.plant-slot-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; }
+.robot-note { color: #788b7c; font-size: 8px; line-height: 1.5; }
+@media (max-width: 760px) {
+  .robot-hero { flex-direction: column; align-items: flex-start; padding: 18px; }
+  .robot-hero__actions { justify-items: start; width: 100%; }
+  .emergency-banner { flex-direction: column; align-items: flex-start; }
+  .robot-grid { grid-template-columns: 1fr; }
+  .robot-card--wide { grid-column: auto; }
+  .flame-channel-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plant-slot-row { flex-direction: column; align-items: flex-start; }
+  .limit-pill-group { margin-left: 0; }
+}
+
 /* FLORA welcome screen */
 .flora-welcome {
   --welcome-ink: #f4f5e9;

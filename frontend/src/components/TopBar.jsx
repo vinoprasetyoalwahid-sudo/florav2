@@ -6,6 +6,7 @@ const pageNames = {
   plants: 'Plant Monitoring',
   vision: 'AI Vision',
   irrigation: 'Irrigation System',
+  control: 'Robot Control',
   history: 'History & Analytics',
   settings: 'System Settings',
 }

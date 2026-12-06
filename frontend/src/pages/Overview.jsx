@@ -124,7 +124,7 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
   const sensorEntry = parsedMessages.find(({ data }) => hasAnyKey(data, sensorKeys))
   const fireEntry = parsedMessages.find(({ data }) => hasAnyKey(data, fireKeys))
   const visionEntry = parsedMessages.find(({ message, data }) => hasAnyKey(data, visionKeys) || (message.topic?.includes('vision') && hasAnyKey(data, ['prediction', 'Prediction', 'confidence', 'Confidence'])))
-  const riskEntry = parsedMessages.find(({ message, data }) => hasAnyKey(data, riskKeys) || (message.topic?.includes('sensor') && hasAnyKey(data, ['prediction', 'Prediction', 'Prediksi'])))
+  const riskEntry = parsedMessages.find(({ message, data }) => hasAnyKey(data, riskKeys) || ((message.topic?.includes('telemetry') || message.topic?.includes('sensor')) && hasAnyKey(data, ['prediction', 'Prediction', 'Prediksi'])))
   const sensorData = sensorEntry?.data || {}
   const temperature = readNumber(sensorData, ['temperature', 'Temperature', 'temp', 'air_temperature'])
   const humidity = readNumber(sensorData, ['humidity', 'Humidity', 'air_humidity'])
@@ -136,7 +136,7 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
   const prediction = visionPrediction(visionEntry?.data || {})
   const riskData = riskEntry?.data || sensorData
   const environmentalRisk = normalizeLevel(firstValue(riskData, ['sensor_risk', 'risk_prediction', 'risk_level', 'environmental_risk', 'prediction', 'Prediction', 'Prediksi']))
-  const confidenceKeys = ['sensor_confidence', 'risk_confidence', ...(riskEntry?.message.topic?.includes('sensor') ? ['confidence', 'Confidence'] : [])]
+  const confidenceKeys = ['sensor_confidence', 'risk_confidence', ...((riskEntry?.message.topic?.includes('telemetry') || riskEntry?.message.topic?.includes('sensor')) ? ['confidence', 'Confidence'] : [])]
   const riskConfidence = readNumber(riskData, confidenceKeys)
   const confidencePercent = riskConfidence !== null && riskConfidence > 0 && riskConfidence <= 1 ? riskConfidence * 100 : riskConfidence
   const pumpActive = typeof sensorData.pump_active === 'boolean' ? sensorData.pump_active : null
@@ -262,7 +262,7 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
             <div className="level-guide level-guide--medium"><span>Medium</span><small>Di antara batas rendah dan tinggi</small></div>
             <div className="level-guide level-guide--high"><span>High</span><small>Mencapai atau melewati batas tinggi</small></div>
           </div>
-          <p className="overview-guidance__note">Batas awal mengikuti konfigurasi firmware: suhu 18/30 °C, kelembapan udara 40/70%, dan kelembapan tanah 30/70%. Nilai dapat disesuaikan di config.h; arti risikonya bergantung pada jenis sensor.</p>
+          <p className="overview-guidance__note">Batas awal mengikuti konfigurasi firmware FLORA v2: suhu 18/30 °C, kelembapan udara 40/70%, dan kelembapan tanah 30/70%. Nilai dapat disesuaikan di esp32_main.ino.</p>
 
           <div className="overview-guidance__table-wrap">
             <table className="recommendation-table">
