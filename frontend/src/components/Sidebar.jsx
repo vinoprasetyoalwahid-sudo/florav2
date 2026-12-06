@@ -1,5 +1,6 @@
 import {
   Activity,
+  Home,
   Camera,
   ChartNoAxesCombined,
   Droplets,
@@ -34,7 +35,7 @@ function connectionLabel(status, kind) {
   }[status]
 }
 
-export default function Sidebar({ activePage, onNavigate, apiStatus, mqttStatus }) {
+export default function Sidebar({ activePage, onNavigate, onBackToLanding, apiStatus, mqttStatus }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const activeLabel = items.find(({ id }) => id === activePage)?.label || 'Overview'
 
@@ -86,6 +87,19 @@ export default function Sidebar({ activePage, onNavigate, apiStatus, mqttStatus 
             {activePage === id && <span className="nav-active-mark" aria-hidden="true" />}
           </button>
         ))}
+        <button
+          type="button"
+          className="nav-home"
+          onClick={() => {
+            onBackToLanding?.()
+            setMobileMenuOpen(false)
+          }}
+          aria-label="Kembali ke halaman awal FLORA"
+          title="Kembali ke halaman awal"
+        >
+          <Home size={15} strokeWidth={1.9} aria-hidden="true" />
+          <span>Halaman awal</span>
+        </button>
       </nav>
 
       <div className="sidebar-spacer" />
