@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowRight, BookmarkPlus, Camera, Droplets, Flame,
-  Power, Radio, RotateCcw, Save, ShieldAlert, SlidersHorizontal, Square,
+  Play, Power, Radio, RotateCcw, Save, ShieldAlert, SlidersHorizontal,
+  Square, Trash2, Video,
 } from 'lucide-react'
 import GlassCard from '../components/GlassCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
@@ -46,6 +47,11 @@ export default function RobotControl({
   const reportedServoSpeed = Number.isFinite(Number(t.servo_speed)) ? Number(t.servo_speed) : 50
   const servoOffsetMs = Number.isFinite(Number(t.servo_offset_ms)) ? Number(t.servo_offset_ms) : 0
   const servoCalibrated = t.servo_calibrated === true
+  const recordingActive = ctrl.telemetryFresh && t.recording_active === true
+  const recordingSteps = Number.isFinite(Number(t.recording_steps)) ? Number(t.recording_steps) : 0
+  const recordingCapacity = Number.isFinite(Number(t.recording_capacity)) ? Number(t.recording_capacity) : 100
+  const playbackActive = ctrl.telemetryFresh && t.playback_active === true
+  const playbackStep = Number.isFinite(Number(t.playback_step)) ? Number(t.playback_step) : 0
 
   const pumpActive = t.pump_active === true
   const liveFireDetected = fireSensorSignal(t)
@@ -67,13 +73,20 @@ export default function RobotControl({
 
   const canSendSafeCmd = ctrl.deviceReady && !ctrl.isFireEmergency && !ctrl.isErrorState
   const canMoveServo = canSendSafeCmd && t.motor_state === 'STOPPED' && !pumpActive
+  const canStartRecording = canSendSafeCmd && ['STATE_IDLE', 'STATE_MANUAL'].includes(fsmState) &&
+    t.motor_state === 'STOPPED' && servoState === 'STOPPED' && !pumpActive &&
+    !ctrl.motorCommandLocked && !servoCommandLocked
+  const canStartPlayback = canSendSafeCmd && ['STATE_IDLE', 'STATE_MANUAL'].includes(fsmState) &&
+    !recordingActive && !playbackActive && recordingSteps > 0 &&
+    t.motor_state === 'STOPPED' && servoState === 'STOPPED' && !pumpActive &&
+    !ctrl.motorCommandLocked && !servoCommandLocked
   const canTestPump = canSendSafeCmd && ['STATE_IDLE', 'STATE_MANUAL'].includes(fsmState) &&
     t.motor_state === 'STOPPED' && servoState === 'STOPPED' && !pumpActive
   const fsmTone = ctrl.isFireEmergency || ctrl.isErrorState
     ? 'alert'
-    : fsmState === 'STATE_RECORDING'
+    : recordingActive
       ? 'warning'
-      : fsmState === 'STATE_PLAYBACK' || fsmState === 'STATE_AUTO' || fsmState === 'STATE_WATERING' || fsmState === 'STATE_HOMING'
+      : playbackActive || fsmState === 'STATE_AUTO' || fsmState === 'STATE_WATERING' || fsmState === 'STATE_HOMING'
         ? 'active'
         : ctrl.deviceReady ? 'healthy' : 'unavailable'
 
@@ -209,7 +222,7 @@ export default function RobotControl({
         <div>
           <span className="section-eyebrow"><SlidersHorizontal size={13} /> FLORA v2 ACTUATOR COMMAND DECK</span>
           <h2>Precision motion,<br /><em>manual control.</em></h2>
-          <p>Kendalikan linear carriage, servo 360°, relay pompa, dan kamera lewat tombol manual. Urutan gerak otomatis sementara dinonaktifkan.</p>
+          <p>Gerakkan carriage dan servo secara manual atau rekam urutan gerak untuk diputar sekali. Siklus siram otomatis dan playback berulang tetap nonaktif.</p>
           <div className="hero-status-row">
             <StatusBadge status={fsmTone} label={`FSM · ${fsmState}`} />
             <StatusBadge status={ctrl.deviceReady ? 'connected' : 'offline'} label={ctrl.deviceReady ? 'ESP32 Online' : 'ESP32 Offline / Menunggu'} />
@@ -330,7 +343,7 @@ export default function RobotControl({
               <button
                 type="button"
                 className="button button-leaf"
-                disabled={!canSendSafeCmd}
+                disabled={!canSendSafeCmd || playbackActive}
                 onClick={() => { void ctrl.sendCommand(`SERVO_SPEED ${servoSpeedInput}`, `SERVO_SPEED ${servoSpeedInput}`) }}
               >
                 Set Speed
@@ -339,7 +352,7 @@ export default function RobotControl({
           </div>
 
           <div className="servo-ref-row">
-            <button type="button" className="button button-glass" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('SAVE_CENTER', 'SAVE CENTER') }}>
+            <button type="button" className="button button-glass" disabled={!canSendSafeCmd || recordingActive || playbackActive} onClick={() => { void ctrl.sendCommand('SAVE_CENTER', 'SAVE CENTER') }}>
               <Save size={14} /> Save Center
             </button>
           </div>
@@ -348,17 +361,59 @@ export default function RobotControl({
           </small>
         </GlassCard>
 
-        {/* 3. Manual-only mode */}
+        {/* 3. Manual recording and one-shot playback */}
         <GlassCard className="robot-card">
           <div className="card-heading">
             <div>
-              <span className="section-eyebrow">OPERATING MODE</span>
-              <h3>Kontrol manual saja</h3>
-              <p>Homing, rekam, playback, dan siklus penyiraman otomatis sementara dinonaktifkan.</p>
+              <span className="section-eyebrow">MANUAL TEACH</span>
+              <h3>Rekam gerakan servo &amp; carriage</h3>
+              <p>Mulai rekaman, gerakkan aktuator dengan tombol manual, lalu hentikan rekaman.</p>
             </div>
-            <StatusBadge status="healthy" label="MANUAL ONLY" />
+            <StatusBadge
+              status={recordingActive ? 'warning' : playbackActive ? 'active' : 'healthy'}
+              label={recordingActive
+                ? `RECORDING ${recordingSteps}/${recordingCapacity}`
+                : playbackActive
+                  ? `PLAY ${playbackStep}/${recordingSteps}`
+                  : recordingSteps > 0 ? `${recordingSteps} LANGKAH` : 'KOSONG'}
+            />
           </div>
-          <small className="robot-note">Servo, relay pompa, dan carriage hanya merespons tombol manual. Flame safety dan limit switch tetap aktif.</small>
+
+          <div className="teach-button-grid">
+            <button type="button" className="button button-water" disabled={!canStartRecording} onClick={() => { void ctrl.sendCommand('REC_START', 'MULAI RECORD') }}>
+              <Video size={14} /> Mulai Record
+            </button>
+            <button type="button" className="button button-water-outline" disabled={!ctrl.deviceReady || !recordingActive} onClick={() => { void ctrl.sendCommand('REC_STOP', 'STOP RECORD') }}>
+              <Square size={14} /> Stop Record
+            </button>
+            <button type="button" className="button button-leaf" disabled={!ctrl.deviceReady || recordingActive || playbackActive || recordingSteps === 0} onClick={() => { void ctrl.sendCommand('SAVE_RECORD', 'SIMPAN RECORD') }}>
+              <Save size={14} /> Simpan
+            </button>
+            <button type="button" className="button button-glass" disabled={!ctrl.deviceReady || recordingActive || playbackActive || recordingSteps === 0} onClick={() => { void ctrl.sendCommand('DELETE_RECORD', 'HAPUS RECORD') }}>
+              <Trash2 size={14} /> Hapus
+            </button>
+          </div>
+
+          <div className="teach-button-grid">
+            <button
+              type="button"
+              className="button button-leaf"
+              disabled={!canStartPlayback}
+              onClick={() => {
+                if (window.confirm('Putar sekali akan menggerakkan servo dan carriage sesuai rekaman. Pastikan area gerak kosong dan tombol STOP siap digunakan. Lanjutkan?')) {
+                  void ctrl.sendCommand('PLAY_RECORD', 'PUTAR SEKALI')
+                }
+              }}
+            >
+              <Play size={14} /> Putar Sekali
+            </button>
+            <button type="button" className="button button-water-outline" disabled={mqttStatus !== 'connected' || !playbackActive} onClick={() => { void ctrl.sendCommand('STOP_PLAYBACK', 'STOP PLAYBACK') }}>
+              <Square size={14} /> Stop Playback
+            </button>
+          </div>
+          <small className="robot-note">
+            Maks. {recordingCapacity} langkah. Rekaman hanya menyimpan servo dan carriage, bukan relay pompa. Limit switch menghentikan motor; gerakan dibatasi 15 detik dan playback 2 menit total. Homing, playback berulang, dan siram otomatis tetap nonaktif.
+          </small>
         </GlassCard>
 
         {/* 4. Kamera ESP32-CAM & Pompa + 5-Channel Flame */}
@@ -375,7 +430,7 @@ export default function RobotControl({
           </div>
 
           <div className="servo-control-row">
-            <button type="button" className="manual-capture-button" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('CAPTURE', 'CAPTURE PHOTO') }}>
+            <button type="button" className="manual-capture-button" disabled={!canSendSafeCmd || recordingActive || playbackActive} onClick={() => { void ctrl.sendCommand('CAPTURE', 'CAPTURE PHOTO') }}>
               <Camera size={15} /> Capture Photo
             </button>
             <button type="button" className="button button-water" disabled={!canTestPump} onClick={() => { void ctrl.sendCommand('PUMP_ON', 'UJI POMPA') }}>

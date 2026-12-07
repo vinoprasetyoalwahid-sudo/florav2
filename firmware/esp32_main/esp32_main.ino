@@ -123,7 +123,7 @@ static const int8_t PLANT_SOIL_PINS[FLORA_MAX_PLANTS] = { SOIL_PIN, 35, 36, 39, 
 #define FLORA_MOTOR_COMMAND_TIMEOUT_MS 1500UL   // Lease hold tombol web
 #define FLORA_MOTOR_DEADTIME_MS        120UL    // Jeda aman pembalikan arah H-bridge
 #define FLORA_MOTOR_MAX_CONTINUOUS_MS  15000UL  // Batas aman jalan motor terus-menerus
-#define FLORA_MANUAL_ONLY              1        // Nonaktifkan homing, recording, playback, dan siklus siram
+#define FLORA_MANUAL_ONLY              1        // Nonaktifkan homing, playback berulang, dan siklus siram otomatis
 #define FLORA_SERVO_COMMAND_TIMEOUT_MS 1500UL   // Lease hold tombol servo via MQTT
 #define FLORA_SERVO_MAX_CONTINUOUS_MS  15000UL  // Batas aman servo manual terus-menerus
 #define FLORA_HOMING_TIMEOUT_MS        12000UL  // Batas waktu mencari limit kiri saat homing
@@ -140,6 +140,7 @@ static const int8_t PLANT_SOIL_PINS[FLORA_MAX_PLANTS] = { SOIL_PIN, 35, 36, 39, 
 // --- Parameter Recording, Auto Mode & Scanning ---
 #define FLORA_MAX_RECORD_STEPS         100
 #define FLORA_AUTO_CYCLE_DWELL_MS      5000UL
+#define FLORA_PLAYBACK_MAX_TOTAL_MS    120000UL // Satu playback maksimal 2 menit
 #define FLORA_CAPTURE_COOLDOWN_MS      2000UL
 #define FLORA_SCAN_TIMEOUT_MS          8000UL
 #define FLORA_LIMIT_AUTO_CAPTURE       0        // 0 = capture hanya via perintah / scan
@@ -453,6 +454,7 @@ bool recIdleGapOpen = false;
 bool playbackActive = false;
 uint16_t playbackStepIndex = 0;
 unsigned long playbackStepStartAt = 0;
+unsigned long playbackStartedAt = 0;
 bool playbackStepStarted = false;
 bool autoLoopEnabled = false;
 unsigned long autoDwellStartAt = 0;
@@ -761,8 +763,17 @@ void closeServoRecordStep() {
 }
 
 void startRecordingMode() {
-  if (FLORA_MANUAL_ONLY) {
-    Serial.println("[MANUAL ONLY] Recording dinonaktifkan.");
+  if (currentState != STATE_IDLE && currentState != STATE_MANUAL) {
+    Serial.println("[REC] Ditolak: tunggu sistem dalam keadaan idle/manual.");
+    return;
+  }
+  if (pumpActive || motorState != MOTOR_STOPPED || servoState != SERVO_STOPPED ||
+      pendingMqttMotorDirection != MOTOR_STOPPED) {
+    Serial.println("[REC] Ditolak: matikan pompa dan hentikan semua gerak sebelum merekam.");
+    return;
+  }
+  if (mqttMotorCommandLocked || servoManualCommandLocked) {
+    Serial.println("[REC] Ditolak: tekan STOP motor/servo untuk membuka penguncian dahulu.");
     return;
   }
   if (currentState == STATE_FIRE_EMERGENCY || currentState == STATE_ERROR) {
@@ -1789,8 +1800,17 @@ void stopPlayback(const char* reason) {
 }
 
 void startPlayback(bool loopAfter) {
-  if (FLORA_MANUAL_ONLY) {
-    Serial.println("[MANUAL ONLY] Playback dinonaktifkan.");
+  if (FLORA_MANUAL_ONLY && loopAfter) {
+    Serial.println("[MANUAL ONLY] Playback berulang dinonaktifkan; gunakan PLAY_RECORD sekali.");
+    return;
+  }
+  if (currentState != STATE_IDLE && currentState != STATE_MANUAL) {
+    Serial.println("[PLAYBACK] Ditolak: sistem harus idle/manual.");
+    return;
+  }
+  if (pumpActive || motorState != MOTOR_STOPPED || servoState != SERVO_STOPPED ||
+      pendingMqttMotorDirection != MOTOR_STOPPED) {
+    Serial.println("[PLAYBACK] Ditolak: matikan pompa dan hentikan semua gerak dulu.");
     return;
   }
   if (currentState == STATE_FIRE_EMERGENCY || currentState == STATE_ERROR) {
@@ -1802,8 +1822,13 @@ void startPlayback(bool loopAfter) {
     return;
   }
 
+  if (mqttMotorCommandLocked || servoManualCommandLocked) {
+    Serial.println("[PLAYBACK] Ditolak: tekan STOP motor/servo sebelum playback.");
+    return;
+  }
+
   autoLoopEnabled = loopAfter;
-  if (recordingNeedsMotorHoming() && (!isHomed || !positionValid || rehomingPending)) {
+  if (!FLORA_MANUAL_ONLY && recordingNeedsMotorHoming() && (!isHomed || !positionValid || rehomingPending)) {
     Serial.println("[PLAYBACK] Posisi carriage perlu dipastikan -> menjalankan Homing dulu.");
     startHomingSequence(false, loopAfter ? POST_HOME_AUTO : POST_HOME_PLAYBACK);
     return;
@@ -1814,6 +1839,7 @@ void startPlayback(bool loopAfter) {
   playbackActive = true;
   playbackStepIndex = 0;
   playbackStepStarted = false;
+  playbackStartedAt = millis();
   autoWaitingDwell = false;
   transitionState(loopAfter ? STATE_AUTO : STATE_PLAYBACK, loopAfter ? "MODE_AUTO" : "PLAY_RECORD");
   Serial.printf("[PLAYBACK] Mulai menjalankan %u langkah (loop=%s).\n",
@@ -1822,6 +1848,12 @@ void startPlayback(bool loopAfter) {
 
 void servicePlaybackAndAutoState() {
   unsigned long now = millis();
+
+  if (playbackActive && now - playbackStartedAt >= FLORA_PLAYBACK_MAX_TOTAL_MS) {
+    stopPlayback("MAX_TOTAL_DURATION");
+    Serial.println("[PLAYBACK] Batas total 2 menit tercapai; semua gerak dihentikan.");
+    return;
+  }
 
   if (autoWaitingDwell) {
     if (now - autoDwellStartAt >= FLORA_AUTO_CYCLE_DWELL_MS) {
@@ -1863,7 +1895,16 @@ void servicePlaybackAndAutoState() {
     }
   }
 
-  if (now - playbackStepStartAt >= step.durationMs) {
+  unsigned long safeStepDurationMs = step.durationMs;
+  if (step.actuator == ACTUATOR_MOTOR) {
+    safeStepDurationMs = min(safeStepDurationMs, (unsigned long)FLORA_MOTOR_MAX_CONTINUOUS_MS);
+  } else if (step.actuator == ACTUATOR_SERVO) {
+    safeStepDurationMs = min(safeStepDurationMs, (unsigned long)FLORA_SERVO_MAX_CONTINUOUS_MS);
+  } else if (step.actuator == ACTUATOR_WAIT) {
+    safeStepDurationMs = min(safeStepDurationMs, 30000UL);
+  }
+
+  if (now - playbackStepStartAt >= safeStepDurationMs) {
     if (step.stopAfter) {
       if (step.actuator == ACTUATOR_MOTOR) motorStop("STEP_END");
       else if (step.actuator == ACTUATOR_SERVO) servoStop("SILENT");
@@ -2097,6 +2138,8 @@ void serviceWiFi() {
 
   if (wifiEverConnected) {
     wifiEverConnected = false;
+    if (currentState == STATE_RECORDING) stopRecordingMode();
+    if (playbackActive) stopPlayback("WIFI_LOST");
     if (mqttMotorLeaseActive) {
       motorStop("WIFI_LOST");
       mqttMotorCommandLocked = true;
@@ -2124,6 +2167,8 @@ void serviceMQTT() {
     motorStop("MQTT_LOST");
     mqttMotorCommandLocked = true;
   }
+  if (currentState == STATE_RECORDING) stopRecordingMode();
+  if (playbackActive) stopPlayback("MQTT_LOST");
 
   unsigned long now = millis();
   if (lastMqttAttemptAt != 0 && now - lastMqttAttemptAt < FLORA_MQTT_RETRY_INTERVAL_MS) {
@@ -2370,7 +2415,9 @@ void printHelpMenu() {
   Serial.println("Motor Manual : LEFT (L) | RIGHT (R) | STOP (S)");
   Serial.println("Servo Manual : SERVO_LEFT | SERVO_RIGHT | SERVO_STOP");
   Serial.println("               SERVO_SPEED <0-100> | SERVO_STATUS");
-  Serial.println("Playback / homing / penyiraman otomatis: DINONAKTIFKAN");
+  Serial.println("Record       : REC_START | REC_STOP | SAVE_RECORD | DELETE_RECORD");
+  Serial.println("Playback     : PLAY_RECORD (1x) | STOP_PLAYBACK");
+  Serial.println("Mode loop, homing, siram otomatis: DINONAKTIFKAN");
   Serial.println("Kalibrasi    : SHOW_POSITION | SAVE_CENTER | SAVE_PLANT <0-4>");
   Serial.println("Pompa & Cam  : PUMP_ON (maks 5 dtk) | PUMP_OFF | CAPTURE (F)");
   Serial.println("Sistem       : STATUS | HELP | ESTOP | CLEAR_EMERGENCY | RESET");
@@ -2452,7 +2499,7 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
     rehomingPending = true;
     positionValid = false;
     transitionState(STATE_IDLE, "EMERGENCY_CLEARED");
-    Serial.println("[SAFETY] Darurat dibersihkan. Jalankan HOME sebelum mode otomatis.");
+    Serial.println("[SAFETY] Darurat dibersihkan. Periksa area, lalu gunakan kontrol manual atau playback satu kali.");
     return;
   }
 
@@ -2527,13 +2574,13 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
       Serial.println("[SERVO] Batas durasi tercapai; kirim SERVO_STOP sebelum mulai lagi.");
       return;
     }
+    if (currentState == STATE_PLAYBACK || currentState == STATE_AUTO) stopPlayback("SERVO_MANUAL_OVERRIDE");
     if (currentState != STATE_RECORDING) transitionState(STATE_MANUAL, "SERVO_LEFT");
     servoTimedMoveActive = false;
-    const ServoDirection previousDirection = servoState;
     servoRun(SERVO_LEFT, servoSpeedPct);
     if (servoState == SERVO_LEFT) {
       const unsigned long now = millis();
-      if (!servoManualLeaseActive || previousDirection != SERVO_LEFT) servoManualStartedAt = now;
+      if (!servoManualLeaseActive) servoManualStartedAt = now;
       servoManualLeaseActive = true;
       servoManualLastCommandAt = now;
     }
@@ -2544,13 +2591,13 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
       Serial.println("[SERVO] Batas durasi tercapai; kirim SERVO_STOP sebelum mulai lagi.");
       return;
     }
+    if (currentState == STATE_PLAYBACK || currentState == STATE_AUTO) stopPlayback("SERVO_MANUAL_OVERRIDE");
     if (currentState != STATE_RECORDING) transitionState(STATE_MANUAL, "SERVO_RIGHT");
     servoTimedMoveActive = false;
-    const ServoDirection previousDirection = servoState;
     servoRun(SERVO_RIGHT, servoSpeedPct);
     if (servoState == SERVO_RIGHT) {
       const unsigned long now = millis();
-      if (!servoManualLeaseActive || previousDirection != SERVO_RIGHT) servoManualStartedAt = now;
+      if (!servoManualLeaseActive) servoManualStartedAt = now;
       servoManualLeaseActive = true;
       servoManualLastCommandAt = now;
     }
@@ -2558,7 +2605,11 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
   }
   if (upper == "SERVO_STOP") {
     servoManualCommandLocked = false;
-    servoStop("USER_SERVO_STOP");
+    if (currentState == STATE_PLAYBACK || currentState == STATE_AUTO) {
+      stopPlayback("USER_SERVO_STOP");
+    } else {
+      servoStop("USER_SERVO_STOP");
+    }
     if (currentState == STATE_MANUAL && motorState == MOTOR_STOPPED && !pumpActive) {
       transitionState(STATE_IDLE, "SERVO_STOPPED");
     }
@@ -2574,11 +2625,30 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
     telemetryDirty = true;
     return;
   }
-  // Firmware ini berjalan dalam mode manual: semua urutan gerak otomatis ditolak.
+  // Perekaman dan playback satu kali hanya aktif lewat tombol web/serial yang dipilih pengguna.
+  if (upper == "REC_START") { startRecordingMode(); return; }
+  if (upper == "REC_STOP") { stopRecordingMode(); return; }
+  if (upper == "SAVE_RECORD") {
+    if (currentState == STATE_RECORDING) {
+      Serial.println("[REC] Hentikan recording sebelum menyimpan.");
+    } else {
+      saveRecordingToPrefs();
+    }
+    return;
+  }
+  if (upper == "DELETE_RECORD") {
+    if (currentState == STATE_RECORDING || currentState == STATE_PLAYBACK) {
+      Serial.println("[REC] Hentikan recording/playback sebelum menghapus rekaman.");
+    } else {
+      deleteRecordingFromPrefs();
+    }
+    return;
+  }
+  if (upper == "PLAY_RECORD") { startPlayback(false); return; }
+
+  // Mode loop, homing, servo home, dan siklus siram tetap dinonaktifkan.
   if (upper == "SERVO_HOME" || upper == "HOME" || upper == "AUTO_CALIBRATE" ||
-      upper == "REC_START" || upper == "REC_STOP" || upper == "SAVE_RECORD" ||
-      upper == "DELETE_RECORD" || upper == "PLAY_RECORD" || upper == "MODE_AUTO" ||
-      upper == "MODE_AUTO_LOOP" || upper.startsWith("WATER_PLANT ")) {
+      upper == "MODE_AUTO" || upper == "MODE_AUTO_LOOP" || upper.startsWith("WATER_PLANT ")) {
     Serial.printf("[MANUAL ONLY] Perintah '%s' dinonaktifkan; gunakan kontrol manual.", upper.c_str());
     Serial.println();
     return;
@@ -2631,6 +2701,10 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
   }
   // --- Kamera ESP32-CAM ---
   if (upper == "CAPTURE" || upper == "F" || (fromMqtt && upper == "C")) {
+    if (currentState == STATE_RECORDING || currentState == STATE_PLAYBACK || currentState == STATE_AUTO) {
+      Serial.println("[CAMERA] Selesaikan recording/playback sebelum mengambil gambar.");
+      return;
+    }
     triggerCameraCapture(true);
     return;
   }
@@ -2719,10 +2793,16 @@ void serviceFSM() {
       break;
 
     case STATE_PLAYBACK:
+      servicePlaybackAndAutoState();
+      break;
+
     case STATE_AUTO:
     case STATE_HOMING:
     case STATE_WATERING:
-    case STATE_RECORDING:
+      playbackActive = false;
+      autoLoopEnabled = false;
+      autoWaitingDwell = false;
+      playbackStepStarted = false;
       motorStop("MANUAL_ONLY");
       servoStop("MANUAL_ONLY");
       pumpOff();
@@ -2751,6 +2831,7 @@ void serviceFSM() {
       // Penyiraman otomatis dinonaktifkan; relay hanya lewat PUMP_ON/PUMP_OFF.
       break;
 
+    case STATE_RECORDING:
     case STATE_ERROR:
     default:
       break;
