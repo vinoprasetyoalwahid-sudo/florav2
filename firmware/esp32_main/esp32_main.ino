@@ -66,10 +66,10 @@
 #define LIMIT_RIGHT_PIN                19
 
 // Servo Continuous 360
-#define SERVO_PIN                      23
+#define SERVO_PIN                      14
 
 // Relay Pompa Air
-#define PUMP_PIN                       14
+#define PUMP_PIN                       23
 
 // Sensor Suhu & Kelembapan (DHT22)
 #define DHT_PIN                        4
