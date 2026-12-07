@@ -58,31 +58,31 @@
 // ============================================================================
 
 // Motor Linear (L298N: IN1 & IN2 saja, tanpa ENA)
-#define MOTOR_IN1_PIN                  16
-#define MOTOR_IN2_PIN                  17
+#define MOTOR_IN1_PIN                  13
+#define MOTOR_IN2_PIN                  12
 
 // Limit Switch
-#define LIMIT_LEFT_PIN                 25
-#define LIMIT_RIGHT_PIN                26
+#define LIMIT_LEFT_PIN                 18
+#define LIMIT_RIGHT_PIN                19
 
 // Servo Continuous 360
-#define SERVO_PIN                      27
+#define SERVO_PIN                      23
 
 // Relay Pompa Air
 #define PUMP_PIN                       14
 
 // Sensor Suhu & Kelembapan (DHT22)
-#define DHT_PIN                        18
+#define DHT_PIN                        4
 
 // Sensor Kelembapan Tanah (Soil Moisture - ADC1)
-#define SOIL_PIN                       32
+#define SOIL_PIN                       34
 
 // 5 Sensor Api (Flame Sensor)
-#define FLAME_FAR_LEFT_PIN             33
-#define FLAME_LEFT_PIN                 23
-#define FLAME_CENTER_PIN               22
-#define FLAME_RIGHT_PIN                21
-#define FLAME_FAR_RIGHT_PIN            19
+#define FLAME_FAR_LEFT_PIN             32
+#define FLAME_LEFT_PIN                 33
+#define FLAME_CENTER_PIN               25
+#define FLAME_RIGHT_PIN                26
+#define FLAME_FAR_RIGHT_PIN            27
 
 // ============================================================================
 // PARAMETER SENSOR, AKTUATOR & KALIBRASI
@@ -99,10 +99,10 @@
 // Multi-Tanaman & Soil Moisture
 #define FLORA_MAX_PLANTS               5
 #define FLORA_DEFAULT_PLANT_COUNT      3
-// Mode 0: 1 sensor soil bersama pada SOIL_PIN (GPIO 32)
+// Mode 0: 1 sensor soil bersama pada SOIL_PIN (GPIO 34)
 // Mode 1: sensor soil terpisah per tanaman pada pin ADC1 di bawah
 #define FLORA_SOIL_MULTI_PIN_MODE      0
-static const int8_t PLANT_SOIL_PINS[FLORA_MAX_PLANTS] = { 32, 34, 35, 36, 39 };
+static const int8_t PLANT_SOIL_PINS[FLORA_MAX_PLANTS] = { SOIL_PIN, 35, 36, 39, -1 };
 #define FLORA_SOIL_MA_WINDOW           8
 
 #define FLORA_FLAME_ACTIVE_LEVEL       LOW   // Modul flame DO umumnya aktif LOW saat ada api
