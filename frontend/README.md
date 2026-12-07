@@ -19,9 +19,9 @@ Untuk Vercel, impor repo `vinoprasetyoalwahid-sudo/florav2`, lalu atur:
 - Build Command: `npm run build`
 - Output Directory: `dist`
 
-Atur `VITE_FLORA_API_URL` di pengaturan environment hosting ke URL publik backend (tanpa garis miring di akhir). Variabel `VITE_MQTT_HOST`, `VITE_MQTT_WS_PORT`, dan `VITE_MQTT_WS_PATH` dapat dipakai untuk mengganti broker. URL API juga bisa diubah dari halaman **System Settings** dan disimpan di browser.
+Atur `VITE_FLORA_API_URL` di pengaturan environment hosting ke URL publik backend (tanpa garis miring di akhir). Variabel `VITE_MQTT_HOST`, `VITE_MQTT_WS_PORT`, `VITE_MQTT_WS_PATH`, `VITE_MQTT_USERNAME`, dan `VITE_MQTT_PASSWORD` dapat dipakai untuk mengganti broker atau akun. Tanpa override, dashboard memakai kredensial demo yang sama dengan firmware dan langsung mencoba tersambung.
 
-> Nilai `VITE_*` masuk ke kode frontend yang dikirim ke browser. Jangan masukkan password atau credential rahasia ke environment frontend. Jika MQTT memerlukan login, gunakan akun broker dengan izin terbatas dan topik yang sesuai.
+> Semua nilai `VITE_*`, termasuk username dan password, masuk ke kode frontend yang dikirim ke browser dan dapat dilihat pengunjung. Kredensial default hanya untuk demo. Sebelum memakai broker/perangkat sungguhan di website publik, ganti kredensial demo dan gunakan akun MQTT dengan izin topik terbatas; untuk menjaga password tetap rahasia, hubungkan melalui backend yang dilindungi.
 
 Dashboard meminta `GET /health` dan `POST /predict` dari URL API yang dikonfigurasi. Pastikan backend yang dipakai menyediakan kedua endpoint tersebut.
 

@@ -34,8 +34,8 @@ export default function DashboardApp({ onBackToLanding }) {
   const [modelHealth, setModelHealth] = useState(null)
   const [checkedAt, setCheckedAt] = useState('')
   const [apiError, setApiError] = useState('')
-  const [mqttUsername, setMqttUsername] = useState(import.meta.env.VITE_MQTT_USERNAME || '')
-  const [mqttPassword, setMqttPassword] = useState(import.meta.env.VITE_MQTT_PASSWORD || '')
+  const [mqttUsername, setMqttUsername] = useState(import.meta.env.VITE_MQTT_USERNAME || 'flora123')
+  const [mqttPassword, setMqttPassword] = useState(import.meta.env.VITE_MQTT_PASSWORD || 'flora123')
   const [mqttTopics, setMqttTopics] = useState(defaultMqttTopics)
   const mqttBroker = {
     host: import.meta.env.VITE_MQTT_HOST || 'y5901918.ala.asia-southeast1.emqxsl.com',
