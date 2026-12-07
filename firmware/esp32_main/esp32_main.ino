@@ -15,7 +15,7 @@
  * - Integrasi MQTT TLS (EMQX port 8883) ke dashboard web FLORA v2
  *
  * CATATAN KEAMANAN & KALIBRASI:
- * 1. Sesuaikan FLORA_FLAME_*_PIN dengan wiring aktual 5 sensor flame Anda.
+ * 1. Sesuaikan FLAME_*_PIN dengan wiring aktual 5 sensor flame Anda.
  * 2. Servo continuous rotation 360 deg hanya mengendalikan arah dan kecepatan,
  *    bukan sudut absolut. Posisi referensi servo merupakan estimasi durasi.
  * 3. Posisi virtual carriage (X) adalah estimasi berbasis durasi millis() tanpa
@@ -53,50 +53,58 @@
 #define FLORA_MQTT_ALERT_TOPIC         "florav2/alert"
 #define FLORA_MQTT_CONTROL_TOPIC       "florav2/control"
 
-// --- Pin Motor Linear Carriage (L298N) ---
-// CATATAN: Jika motor terhubung ke baut OUT3/OUT4, hubungkan GPIO ke IN3 & IN4.
-// Jika jumper ENA/ENB terpasang, biarkan FLORA_MOTOR_ENA_PIN = -1.
-#define FLORA_MOTOR_IN1_PIN            16
-#define FLORA_MOTOR_IN2_PIN            17
-#define FLORA_MOTOR_ENA_PIN            -1
+// ============================================================================
+// KONFIGURASI PIN SENSOR & AKTUATOR
+// ============================================================================
 
-// --- Pin Limit Switch ---
-#define FLORA_LIMIT_LEFT_PIN           25
-#define FLORA_LIMIT_RIGHT_PIN          26
+// Motor Linear (L298N: IN1 & IN2 saja, tanpa ENA)
+#define MOTOR_IN1_PIN                  16
+#define MOTOR_IN2_PIN                  17
+
+// Limit Switch
+#define LIMIT_LEFT_PIN                 25
+#define LIMIT_RIGHT_PIN                26
+
+// Servo Continuous 360
+#define SERVO_PIN                      27
+
+// Relay Pompa Air
+#define PUMP_PIN                       14
+
+// Sensor Suhu & Kelembapan (DHT22)
+#define DHT_PIN                        18
+
+// Sensor Kelembapan Tanah (Soil Moisture - ADC1)
+#define SOIL_PIN                       32
+
+// 5 Sensor Api (Flame Sensor)
+#define FLAME_FAR_LEFT_PIN             33
+#define FLAME_LEFT_PIN                 23
+#define FLAME_CENTER_PIN               22
+#define FLAME_RIGHT_PIN                21
+#define FLAME_FAR_RIGHT_PIN            19
+
+// ============================================================================
+// PARAMETER SENSOR, AKTUATOR & KALIBRASI
+// ============================================================================
 #define FLORA_LIMIT_DEFAULT_ACTIVE     LOW   // LOW = Normally Open ke GND
 
-// --- Pin Servo Continuous Rotation 360 deg ---
-#define FLORA_SERVO_PIN                27
 #define FLORA_SERVO_STOP_US            1500
 #define FLORA_SERVO_HALF_SPAN_US       500   // 1000us (Full Left) .. 2000us (Full Right)
 #define FLORA_SERVO_DEFAULT_SPEED_PCT  50
 
-// --- Pin Pompa Relay & Watering ---
-#define FLORA_PUMP_PIN                 14
 #define FLORA_PUMP_ACTIVE_LEVEL        LOW
 #define FLORA_PUMP_INACTIVE_LEVEL      HIGH
 
-// --- Pin Sensor Lingkungan ---
-#define FLORA_DHT_PIN                  18
-#define FLORA_SOIL_PIN                 32    // ADC1_CH4 (aman saat Wi-Fi aktif)
-
-// --- Konfigurasi Multi-Tanaman & Soil Moisture ---
+// Multi-Tanaman & Soil Moisture
 #define FLORA_MAX_PLANTS               5
 #define FLORA_DEFAULT_PLANT_COUNT      3
-// Mode 0: 1 sensor soil bersama pada FLORA_SOIL_PIN (GPIO 32) yang memperbarui
-//         slot tanaman aktif saat carriage berada di koordinat tanaman tsb.
-// Mode 1: sensor soil terpisah per tanaman pada pin ADC1 khusus di bawah.
+// Mode 0: 1 sensor soil bersama pada SOIL_PIN (GPIO 32)
+// Mode 1: sensor soil terpisah per tanaman pada pin ADC1 di bawah
 #define FLORA_SOIL_MULTI_PIN_MODE      0
-static const int8_t FLORA_PLANT_SOIL_PINS[FLORA_MAX_PLANTS] = { 32, 34, 35, 36, 39 };
+static const int8_t PLANT_SOIL_PINS[FLORA_MAX_PLANTS] = { 32, 34, 35, 36, 39 };
 #define FLORA_SOIL_MA_WINDOW           8
 
-// --- Pin 5 Sensor Flame (DEFAULT PLACEHOLDER: SESUAIKAN DENGAN WIRING AKTUAL!) ---
-// Dipilih GPIO aman (non-strapping, bukan flash SPI 6-11, mendukung INPUT_PULLUP)
-#define FLORA_FLAME_FAR_LEFT_PIN       33
-#define FLORA_FLAME_LEFT_PIN           23
-#define FLORA_FLAME_CENTER_PIN         22
-#define FLORA_FLAME_RIGHT_PIN          21
-#define FLORA_FLAME_FAR_RIGHT_PIN      19
 #define FLORA_FLAME_ACTIVE_LEVEL       LOW   // Modul flame DO umumnya aktif LOW saat ada api
 #define FLORA_FLAME_DEBOUNCE_MS        120UL
 #define FLORA_FIRE_DEMO_NOZZLE_ENABLED 0     // 1 = aktifkan gerak servo terkalibrasi saat darurat
@@ -390,7 +398,6 @@ uint8_t wateringTargetPlant = 0;
 unsigned long wateringPhaseStartAt = 0;
 
 // --- Sensor DHT22 & Soil ---
-#define DHT_PIN FLORA_DHT_PIN
 uint8_t dhtType = DHT22;
 DHT dht(DHT_PIN, DHT22);
 float currentTemperature = 0.0f;
@@ -401,11 +408,11 @@ int soilWet = 1600;
 
 // --- 5-Channel Flame Sensor ---
 static const uint8_t FLAME_PINS[5] = {
-  FLORA_FLAME_FAR_LEFT_PIN,
-  FLORA_FLAME_LEFT_PIN,
-  FLORA_FLAME_CENTER_PIN,
-  FLORA_FLAME_RIGHT_PIN,
-  FLORA_FLAME_FAR_RIGHT_PIN
+  FLAME_FAR_LEFT_PIN,
+  FLAME_LEFT_PIN,
+  FLAME_CENTER_PIN,
+  FLAME_RIGHT_PIN,
+  FLAME_FAR_RIGHT_PIN
 };
 static const char* FLAME_LABELS[5] = {
   "FAR_LEFT", "LEFT", "CENTER", "RIGHT", "FAR_RIGHT"
@@ -547,12 +554,12 @@ float getVirtualPosPct() {
 
 inline bool isLimitLeftActive() {
   if (limitSafetyBypass) return false;
-  return digitalRead(FLORA_LIMIT_LEFT_PIN) == limitActiveLevel;
+  return digitalRead(LIMIT_LEFT_PIN) == limitActiveLevel;
 }
 
 inline bool isLimitRightActive() {
   if (limitSafetyBypass) return false;
-  return digitalRead(FLORA_LIMIT_RIGHT_PIN) == limitActiveLevel;
+  return digitalRead(LIMIT_RIGHT_PIN) == limitActiveLevel;
 }
 
 const char* classifyThreeLevel(float value, float lowMax, float highMin, bool valid) {
@@ -574,7 +581,7 @@ void initDefaultPlantSlots() {
     plantSlots[i].servoDurationMs = 0;
     plantSlots[i].virtualXMs = (uint32_t)(i + 1) * 1500UL;
     plantSlots[i].moistureThreshold = FLORA_SOIL_LOW_MAX_PERCENT;
-    plantSlots[i].soilPinOverride = FLORA_PLANT_SOIL_PINS[i];
+    plantSlots[i].soilPinOverride = PLANT_SOIL_PINS[i];
     plantSlots[i].reserved = 0;
 
     plantRuntime[i].soilRaw = 0;
@@ -804,24 +811,16 @@ void printRecordingSteps() {
 // ============================================================================
 
 void writeMotorHardware(MotorDirection dir, uint8_t speedPct) {
+  (void)speedPct;
   if (dir == MOTOR_RIGHT) {
-    digitalWrite(FLORA_MOTOR_IN1_PIN, HIGH);
-    digitalWrite(FLORA_MOTOR_IN2_PIN, LOW);
+    digitalWrite(MOTOR_IN1_PIN, HIGH);
+    digitalWrite(MOTOR_IN2_PIN, LOW);
   } else if (dir == MOTOR_LEFT) {
-    digitalWrite(FLORA_MOTOR_IN1_PIN, LOW);
-    digitalWrite(FLORA_MOTOR_IN2_PIN, HIGH);
+    digitalWrite(MOTOR_IN1_PIN, LOW);
+    digitalWrite(MOTOR_IN2_PIN, HIGH);
   } else {
-    digitalWrite(FLORA_MOTOR_IN1_PIN, LOW);
-    digitalWrite(FLORA_MOTOR_IN2_PIN, LOW);
-  }
-
-  if (FLORA_MOTOR_ENA_PIN >= 0) {
-    uint8_t duty = (dir == MOTOR_STOPPED) ? 0 : (uint8_t)map(constrain(speedPct, 0, 100), 0, 100, 0, 255);
-#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-    ledcWrite(FLORA_MOTOR_ENA_PIN, duty);
-#else
-    ledcWrite(2, duty);
-#endif
+    digitalWrite(MOTOR_IN1_PIN, LOW);
+    digitalWrite(MOTOR_IN2_PIN, LOW);
   }
 }
 
@@ -1135,7 +1134,7 @@ void serviceServoMotion() {
 }
 
 void pumpOff() {
-  digitalWrite(FLORA_PUMP_PIN, FLORA_PUMP_INACTIVE_LEVEL);
+  digitalWrite(PUMP_PIN, FLORA_PUMP_INACTIVE_LEVEL);
   if (pumpActive) {
     pumpActive = false;
     telemetryDirty = true;
@@ -1154,7 +1153,7 @@ void pumpOn() {
     Serial.println("[PUMP] Ditolak: sistem dalam STATE_ERROR.");
     return;
   }
-  digitalWrite(FLORA_PUMP_PIN, FLORA_PUMP_ACTIVE_LEVEL);
+  digitalWrite(PUMP_PIN, FLORA_PUMP_ACTIVE_LEVEL);
   pumpActive = true;
   pumpStartedAt = millis();
   telemetryDirty = true;
@@ -1492,13 +1491,13 @@ void sampleSoilSlot(uint8_t slotIdx, int8_t pin) {
 void readSoilSensors() {
   if (FLORA_SOIL_MULTI_PIN_MODE) {
     for (uint8_t i = 0; i < plantCount; i++) {
-      int8_t p = plantSlots[i].soilPinOverride >= 0 ? (int8_t)plantSlots[i].soilPinOverride : FLORA_PLANT_SOIL_PINS[i];
+      int8_t p = plantSlots[i].soilPinOverride >= 0 ? (int8_t)plantSlots[i].soilPinOverride : PLANT_SOIL_PINS[i];
       sampleSoilSlot(i, p);
     }
     activePlantIndex = findNearestPlantIndex();
   } else {
     activePlantIndex = findNearestPlantIndex();
-    sampleSoilSlot(activePlantIndex, FLORA_SOIL_PIN);
+    sampleSoilSlot(activePlantIndex, SOIL_PIN);
   }
 }
 
@@ -2313,8 +2312,8 @@ void printSystemStatus() {
   Serial.printf("Motor        : %s (Speed=%u%%, Result=%s)\n",
                 motorDirName(motorState), motorSpeedPct, motorCommandResult);
   Serial.printf("Limit Switch : Kiri=%s (RAW=%d) | Kanan=%s (RAW=%d) | Polaritas=%s\n",
-                isLimitLeftActive() ? "ACTIVE" : "FREE", digitalRead(FLORA_LIMIT_LEFT_PIN),
-                isLimitRightActive() ? "ACTIVE" : "FREE", digitalRead(FLORA_LIMIT_RIGHT_PIN),
+                isLimitLeftActive() ? "ACTIVE" : "FREE", digitalRead(LIMIT_LEFT_PIN),
+                isLimitRightActive() ? "ACTIVE" : "FREE", digitalRead(LIMIT_RIGHT_PIN),
                 limitActiveLevel == LOW ? "Active-LOW" : "Active-HIGH");
   Serial.printf("Servo 360    : %s | Speed=%u%% | Est.Offset=%ld ms | Calibrated=%s\n",
                 servoDirName(servoState), servoSpeedPct, servoEstimatedOffsetMs,
@@ -2560,8 +2559,8 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
     }
     if (upper == "K") {
       Serial.printf("[LIMIT] Kiri GPIO%d RAW=%d (%s) | Kanan GPIO%d RAW=%d (%s) | Polaritas=%s\n",
-                    FLORA_LIMIT_LEFT_PIN, digitalRead(FLORA_LIMIT_LEFT_PIN), isLimitLeftActive() ? "ACTIVE" : "FREE",
-                    FLORA_LIMIT_RIGHT_PIN, digitalRead(FLORA_LIMIT_RIGHT_PIN), isLimitRightActive() ? "ACTIVE" : "FREE",
+                    LIMIT_LEFT_PIN, digitalRead(LIMIT_LEFT_PIN), isLimitLeftActive() ? "ACTIVE" : "FREE",
+                    LIMIT_RIGHT_PIN, digitalRead(LIMIT_RIGHT_PIN), isLimitRightActive() ? "ACTIVE" : "FREE",
                     limitActiveLevel == LOW ? "Active-LOW" : "Active-HIGH");
       return;
     }
@@ -2670,19 +2669,11 @@ void serviceFSM() {
 
 void setup() {
   // Pastikan relay pompa dalam kondisi OFF secepat mungkin saat boot
-  digitalWrite(FLORA_PUMP_PIN, FLORA_PUMP_INACTIVE_LEVEL);
-  pinMode(FLORA_PUMP_PIN, OUTPUT);
+  digitalWrite(PUMP_PIN, FLORA_PUMP_INACTIVE_LEVEL);
+  pinMode(PUMP_PIN, OUTPUT);
 
-  pinMode(FLORA_MOTOR_IN1_PIN, OUTPUT);
-  pinMode(FLORA_MOTOR_IN2_PIN, OUTPUT);
-  if (FLORA_MOTOR_ENA_PIN >= 0) {
-#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-    ledcAttach(FLORA_MOTOR_ENA_PIN, 1000, 8);
-#else
-    ledcSetup(2, 1000, 8);
-    ledcAttachPin(FLORA_MOTOR_ENA_PIN, 2);
-#endif
-  }
+  pinMode(MOTOR_IN1_PIN, OUTPUT);
+  pinMode(MOTOR_IN2_PIN, OUTPUT);
   writeMotorHardware(MOTOR_STOPPED, 0);
 
   Serial.begin(115200);
@@ -2699,11 +2690,11 @@ void setup() {
   loadRecordingFromPrefs();
 
   // Limit switch
-  pinMode(FLORA_LIMIT_LEFT_PIN, INPUT_PULLUP);
-  pinMode(FLORA_LIMIT_RIGHT_PIN, INPUT_PULLUP);
+  pinMode(LIMIT_LEFT_PIN, INPUT_PULLUP);
+  pinMode(LIMIT_RIGHT_PIN, INPUT_PULLUP);
 
   // Servo 360 continuous rotation
-  headServo.attach(FLORA_SERVO_PIN, 500, 2500);
+  headServo.attach(SERVO_PIN, 500, 2500);
   headServo.writeMicroseconds(FLORA_SERVO_STOP_US);
 
   // Sensor DHT22
@@ -2715,15 +2706,15 @@ void setup() {
   analogSetAttenuation(ADC_11db);
   if (FLORA_SOIL_MULTI_PIN_MODE) {
     for (uint8_t i = 0; i < plantCount; i++) {
-      int8_t p = plantSlots[i].soilPinOverride >= 0 ? (int8_t)plantSlots[i].soilPinOverride : FLORA_PLANT_SOIL_PINS[i];
+      int8_t p = plantSlots[i].soilPinOverride >= 0 ? (int8_t)plantSlots[i].soilPinOverride : PLANT_SOIL_PINS[i];
       if (p >= 0) {
         pinMode(p, INPUT);
         analogSetPinAttenuation(p, ADC_11db);
       }
     }
   } else {
-    pinMode(FLORA_SOIL_PIN, INPUT);
-    analogSetPinAttenuation(FLORA_SOIL_PIN, ADC_11db);
+    pinMode(SOIL_PIN, INPUT);
+    analogSetPinAttenuation(SOIL_PIN, ADC_11db);
   }
 
   // 5 Sensor Flame
