@@ -289,6 +289,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .vision-hero__leaf { display: grid; width: 47px; height: 47px; place-items: center; color: #c8e9a8; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.2); border-radius: 16px 16px 16px 6px; }
 .vision-hero__status .status-badge { color: #dcf5cf; background: rgba(165, 217, 119, .14); border-color: rgba(202, 238, 181, .25); }
 .vision-layout { display: grid; grid-template-columns: minmax(0, .98fr) minmax(0, 1.02fr); align-items: stretch; gap: 13px; }
+.camera-stream-card { margin-top: 13px; }
+.camera-stream-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(190px, .75fr); gap: 13px; align-items: stretch; }
+.camera-stream-frame { display: grid; min-height: 210px; place-items: center; overflow: hidden; background: rgba(226, 239, 226, .68); border: 1px solid rgba(105, 149, 103, .18); border-radius: 14px; }
+.camera-stream-frame img { display: block; width: 100%; max-height: 390px; object-fit: contain; }
+.camera-stream-empty { display: grid; min-height: 210px; justify-items: center; align-content: center; gap: 7px; padding: 16px; color: #6d8b71; text-align: center; }
+.camera-stream-empty span { color: #416d4a; font-size: 10px; font-weight: 700; }
+.camera-stream-empty small { color: #839789; font-size: 8px; }
+.camera-stream-details { display: grid; align-content: start; gap: 8px; padding: 15px; background: rgba(242, 248, 239, .75); border: 1px solid rgba(105, 149, 103, .13); border-radius: 14px; }
+.camera-stream-details > strong { color: #244a32; font-size: 18px; }
+.camera-stream-details > span:not(.section-eyebrow) { color: #577960; font-size: 10px; }
+.camera-stream-details small { color: #84958a; font-size: 8px; line-height: 1.5; }
 .image-analysis-card, .analysis-result-card { min-height: 387px; }
 .drop-zone { position: relative; display: grid; min-height: 212px; justify-items: center; align-content: center; gap: 8px; padding: 18px; overflow: hidden; color: #497550; background: linear-gradient(145deg, rgba(244, 250, 239, .88), rgba(235, 246, 230, .73)); border: 1.5px dashed #a7c59b; border-radius: 17px; text-align: center; cursor: pointer; transition: background .2s ease, border-color .2s ease, transform .2s ease; }
 .drop-zone:hover, .drop-zone--active { background: #eff9e9; border-color: #63a65a; transform: translateY(-1px); }
@@ -570,7 +581,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .sensor-card__value { font-size: 31px; }
   .sensor-card__bottom { align-items: flex-start; flex-direction: column; }
   .sensor-card__updated { align-self: flex-end; }
-  .overview-grid, .monitoring-lower-grid, .vision-layout, .irrigation-grid, .settings-grid { grid-template-columns: 1fr; }
+  .overview-grid, .monitoring-lower-grid, .vision-layout, .camera-stream-layout, .irrigation-grid, .settings-grid { grid-template-columns: 1fr; }
   .overview-grid > *, .monitoring-lower-grid > *, .irrigation-grid > *, .settings-grid > * { min-width: 0; }
   .watering-history-card { grid-column: auto; }
   .overview-health-card, .irrigation-overview-card, .vision-overview-card, .recent-activity-card { min-height: 0; }
@@ -1034,6 +1045,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .flame-channel-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
 .flame-pill { display: grid; justify-items: center; gap: 4px; padding: 8px 6px; text-align: center; color: #396b45; background: rgba(235, 246, 232, .85); border: 1px solid rgba(173, 211, 165, .65); border-radius: 11px; font-size: 8px; }
 .flame-pill.is-alert { color: #b42e25; background: #ffeae6; border-color: #efada4; font-weight: 700; }
+.flame-pill.is-unknown { color: #75847b; background: rgba(240, 243, 239, .88); border-color: rgba(170, 181, 173, .55); }
 .camera-mini-status { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid rgba(56, 94, 64, .1); color: #677e6c; font-size: 8px; }
 .camera-mini-status span { display: flex; align-items: center; gap: 6px; }
 .plant-slot-list { display: grid; gap: 8px; }

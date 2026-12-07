@@ -128,7 +128,7 @@ static const int8_t PLANT_SOIL_PINS[FLORA_MAX_PLANTS] = { SOIL_PIN, 35, 36, 39, 
 #define FLORA_AUTO_REHOME_MOVES        10
 
 // --- Parameter Penyiraman Otomatis ---
-#define FLORA_AUTO_WATERING_ENABLED    1
+#define FLORA_AUTO_WATERING_ENABLED    0     // Penyiraman hanya lewat tombol manual pada dashboard
 #define FLORA_WATERING_MAX_RUN_MS      5000UL
 #define FLORA_WATERING_COOLDOWN_MS     900000UL // 15 menit cooldown antar siram tanaman sama
 #define FLORA_WATERING_DRY_STREAK      3
@@ -309,7 +309,7 @@ void servoStop(const char* reason = "SERVO_STOP");
 void servoRun(ServoDirection dir, uint8_t speedPct);
 void servoStartHome();
 void pumpOff();
-void pumpOn();
+void pumpOn(bool manualTest = false);
 void emergencyStopAll(const char* reason);
 void startHomingSequence(bool measureSpan, PendingPostHomeTask nextTask = POST_HOME_NONE);
 void startPlayback(bool loopAfter = false);
@@ -388,6 +388,7 @@ unsigned long servoTimedDurationMs = 0;
 
 // --- Pompa & Penyiraman Multi-Tanaman ---
 bool pumpActive = false;
+bool manualPumpTestActive = false;
 unsigned long pumpStartedAt = 0;
 uint8_t plantCount = FLORA_DEFAULT_PLANT_COUNT;
 PlantSlot plantSlots[FLORA_MAX_PLANTS];
@@ -480,7 +481,6 @@ uint16_t expectedChunks = 0;
 uint16_t receivedChunks = 0;
 bool receivingImage = false;
 bool imageReady = false;
-uint32_t lastPublishedImageScan = 0;
 
 // --- Serial Line Buffer ---
 char serialLineBuf[96];
@@ -869,6 +869,11 @@ bool motorStart(MotorDirection dir, uint8_t speedPct, bool fromMqtt) {
     motorStop("BLOCKED_EMERGENCY");
     return false;
   }
+  if (pumpActive) {
+    motorStop("BLOCKED_PUMP_ACTIVE");
+    Serial.println("[MOTOR] Ditolak: pompa sedang aktif.");
+    return false;
+  }
   if ((dir == MOTOR_LEFT && isLimitLeftActive()) || (dir == MOTOR_RIGHT && isLimitRightActive())) {
     motorStop("BLOCKED_LIMIT");
     return false;
@@ -922,6 +927,11 @@ void requestMqttMotorDirection(MotorDirection requestedDirection) {
 
   if (currentState == STATE_FIRE_EMERGENCY || currentState == STATE_ERROR) {
     motorStop("BLOCKED_EMERGENCY");
+    return;
+  }
+  if (pumpActive) {
+    motorStop("BLOCKED_PUMP_ACTIVE");
+    Serial.println("[MQTT MOTOR] Ditolak: pompa sedang aktif.");
     return;
   }
 
@@ -1060,6 +1070,10 @@ void servoRun(ServoDirection dir, uint8_t speedPct) {
     Serial.println("[SERVO] Ditahan: kamera sedang mengambil gambar.");
     return;
   }
+  if (pumpActive) {
+    Serial.println("[SERVO] Ditolak: pompa sedang aktif.");
+    return;
+  }
 
   updateServoOffsetTick();
   uint8_t clampedSpeed = constrain(speedPct, 0, 100);
@@ -1135,6 +1149,7 @@ void serviceServoMotion() {
 
 void pumpOff() {
   digitalWrite(PUMP_PIN, FLORA_PUMP_INACTIVE_LEVEL);
+  manualPumpTestActive = false;
   if (pumpActive) {
     pumpActive = false;
     telemetryDirty = true;
@@ -1142,7 +1157,7 @@ void pumpOff() {
   }
 }
 
-void pumpOn() {
+void pumpOn(bool manualTest) {
   if (currentState == STATE_FIRE_EMERGENCY && !FLORA_FIRE_DEMO_PUMP_ENABLED) {
     pumpOff();
     Serial.println("[PUMP] Ditolak: mode darurat kebakaran aktif.");
@@ -1153,8 +1168,14 @@ void pumpOn() {
     Serial.println("[PUMP] Ditolak: sistem dalam STATE_ERROR.");
     return;
   }
+  if (motorState != MOTOR_STOPPED || servoState != SERVO_STOPPED) {
+    pumpOff();
+    Serial.println("[PUMP] Ditolak: hentikan motor dan servo terlebih dahulu.");
+    return;
+  }
   digitalWrite(PUMP_PIN, FLORA_PUMP_ACTIVE_LEVEL);
   pumpActive = true;
+  manualPumpTestActive = manualTest;
   pumpStartedAt = millis();
   telemetryDirty = true;
   Serial.println("[PUMP] ON");
@@ -1221,7 +1242,12 @@ void startHomingSequence(bool measureSpan, PendingPostHomeTask nextTask) {
     } else {
       homingStatus = "HOMED";
       homingPhase = HOME_PHASE_IDLE;
-      transitionState(STATE_IDLE, "ALREADY_AT_HOME");
+      PendingPostHomeTask next = postHomeTask;
+      postHomeTask = POST_HOME_NONE;
+      if (next == POST_HOME_PLAYBACK) startPlayback(false);
+      else if (next == POST_HOME_AUTO) startPlayback(autoLoopEnabled);
+      else if (next == POST_HOME_WATERING) startWateringPlant(wateringTargetPlant);
+      else transitionState(STATE_IDLE, "ALREADY_AT_HOME");
     }
   } else {
     motorStart(MOTOR_LEFT, 100, false);
@@ -1585,16 +1611,25 @@ void serviceFireEmergencyState() {
 bool startWateringPlant(uint8_t plantIndex) {
   if (plantIndex >= plantCount) return false;
   if (currentState == STATE_FIRE_EMERGENCY || currentState == STATE_ERROR) return false;
+  if (maxTravelMs == 0) {
+    Serial.println("[WATERING] Ditolak: jalankan AUTO_CALIBRATE sebelum menyiram tanaman.");
+    return false;
+  }
+  if (plantSlots[plantIndex].virtualXMs > maxTravelMs) {
+    Serial.printf("[WATERING] Ditolak: koordinat Tanaman #%u melewati rentang carriage.\n", plantIndex + 1);
+    return false;
+  }
 
   wateringTargetPlant = plantIndex;
 
-  // Bila butuh bergerak ke koordinat tanaman dan posisi belum valid, homing dulu
-  if (maxTravelMs > 0 && abs(virtualPosMs - (long)plantSlots[plantIndex].virtualXMs) > (long)FLORA_POS_TOLERANCE_MS) {
-    if (!isHomed || !positionValid || rehomingPending) {
-      Serial.println("[WATERING] Posisi belum pasti -> menjalankan auto-rehoming terlebih dahulu.");
-      startHomingSequence(false, POST_HOME_WATERING);
-      return true;
-    }
+  if (!isHomed || !positionValid || rehomingPending) {
+    Serial.println("[WATERING] Posisi carriage belum valid -> homing sebelum menyiram.");
+    startHomingSequence(false, POST_HOME_WATERING);
+    return currentState == STATE_HOMING || currentState == STATE_WATERING;
+  }
+
+  // Posisi telah terkalibrasi; gerakkan carriage ke koordinat tanaman bila perlu.
+  if (abs(virtualPosMs - (long)plantSlots[plantIndex].virtualXMs) > (long)FLORA_POS_TOLERANCE_MS) {
     wateringPhase = WATER_PHASE_MOVE_TO_PLANT;
     wateringPhaseStartAt = millis();
     motorGotoTargetMs = (long)plantSlots[plantIndex].virtualXMs;
@@ -1907,6 +1942,7 @@ void processImageStart(const uint8_t* data, int len) {
   receivedChunks = 0;
   receivingImage = true;
   imageReady = false;
+  newImageReady = false;
 }
 
 void processImageChunk(const uint8_t* data, int len) {
@@ -1946,6 +1982,7 @@ void processImageEnd(const uint8_t* data, int len) {
     }
   }
   imageReady = false;
+  newImageReady = false;
 }
 
 void onEspNowReceive(const esp_now_recv_info_t* info, const uint8_t* incomingData, int len) {
@@ -2212,11 +2249,10 @@ void publishAlertMQTT(const char* alertType, const char* detail) {
   mqttClient.publish(FLORA_MQTT_ALERT_TOPIC, payload.c_str());
 }
 
-void publishImageMQTT() {
-  if (!mqttClient.connected() || !imageReady || imageBuffer == nullptr ||
-      currentImageSize == 0 || imageScanNumber == lastPublishedImageScan) return;
+bool publishImageMQTT() {
+  if (!mqttClient.connected() || !imageReady || imageBuffer == nullptr || currentImageSize == 0) return false;
 
-  if (!mqttClient.beginPublish(FLORA_MQTT_IMAGE_TOPIC, currentImageSize, false)) return;
+  if (!mqttClient.beginPublish(FLORA_MQTT_IMAGE_TOPIC, currentImageSize, false)) return false;
   size_t remaining = currentImageSize;
   size_t offset = 0;
   bool ok = true;
@@ -2229,10 +2265,9 @@ void publishImageMQTT() {
     offset += chunk;
     remaining -= chunk;
   }
-  if (ok && mqttClient.endPublish()) {
-    lastPublishedImageScan = imageScanNumber;
-    Serial.printf("[MQTT] JPEG %u bytes dikirim ke %s.\n", (unsigned int)currentImageSize, FLORA_MQTT_IMAGE_TOPIC);
-  }
+  if (!ok || !mqttClient.endPublish()) return false;
+  Serial.printf("[MQTT] JPEG %u bytes dikirim ke %s.\n", (unsigned int)currentImageSize, FLORA_MQTT_IMAGE_TOPIC);
+  return true;
 }
 
 void onMqttMessage(char* topic, byte* payload, unsigned int length) {
@@ -2515,8 +2550,15 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
 
   // --- Pompa & Penyiraman ---
   if (upper == "PUMP_ON") {
+    if ((currentState != STATE_IDLE && currentState != STATE_MANUAL) || pumpActive ||
+        motorState != MOTOR_STOPPED || servoState != SERVO_STOPPED ||
+        pendingMqttMotorDirection != MOTOR_STOPPED) {
+      Serial.printf("[PUMP] Uji pompa ditolak: sistem sibuk (%s) atau aktuator lain masih bergerak.\n",
+                    fsmStateName(currentState));
+      return;
+    }
     if (currentState == STATE_IDLE) transitionState(STATE_MANUAL, "PUMP_ON");
-    pumpOn();
+    pumpOn(true);
     return;
   }
   if (upper == "PUMP_OFF") {
@@ -2787,20 +2829,19 @@ void loop() {
   serviceFSM();
 
   // 7. Pengamanan durasi maksimum pompa manual
-  if (pumpActive && currentState == STATE_MANUAL && (millis() - pumpStartedAt >= FLORA_WATERING_MAX_RUN_MS)) {
+  if (pumpActive && manualPumpTestActive && (millis() - pumpStartedAt >= FLORA_WATERING_MAX_RUN_MS)) {
     pumpOff();
     Serial.println("[PUMP] Pengamanan durasi maksimum tercapai; pompa dimatikan.");
   }
 
   // 8. Kirim hasil vision / gambar JPEG secepatnya bila diterima dari ESP32-CAM
+  if (newImageReady && publishImageMQTT()) {
+    newImageReady = false;
+    telemetryDirty = true;
+  }
   if (newVisionReady) {
     newVisionReady = false;
     publishVisionMQTT();
-    telemetryDirty = true;
-  }
-  if (newImageReady) {
-    newImageReady = false;
-    publishImageMQTT();
     telemetryDirty = true;
   }
 

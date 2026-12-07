@@ -3,6 +3,7 @@ import { ArrowRight, Camera, CheckCircle2, ImageUp, Leaf, LoaderCircle, ScanSear
 import GlassCard from '../components/GlassCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import { classifyPlantImage } from '../lib/floraApi.js'
+import { findLatestVision, parseMqttObject } from '../lib/floraMqtt.js'
 import { saveVisionHistory } from '../lib/visionHistory.js'
 
 const categoryStyles = {
@@ -21,7 +22,14 @@ function clampPercent(value) {
   return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 0
 }
 
-export default function AiVision({ apiUrl, apiStatus }) {
+export default function AiVision({
+  apiUrl,
+  apiStatus,
+  mqttStatus = 'disconnected',
+  mqttMessages = [],
+  mqttImageTopic = 'florav2/image',
+  mqttVisionTopic = 'florav2/vision',
+}) {
   const [file, setFile] = useState(null)
   const [previewUrl, setPreviewUrl] = useState('')
   const [result, setResult] = useState(null)
@@ -97,6 +105,15 @@ export default function AiVision({ apiUrl, apiStatus }) {
     Rust: result.rust,
   } : null)
   const predictionTone = categoryStyles[result?.prediction] || 'healthy'
+  const cameraImage = mqttMessages.find((message) => message.topic === mqttImageTopic && message.imageUrl)
+  const cameraVisionEntry = findLatestVision(mqttMessages, mqttVisionTopic)
+  const cameraVision = cameraVisionEntry ? parseMqttObject(cameraVisionEntry) : null
+  const cameraPrediction = cameraVision?.prediction || cameraVision?.vision_prediction
+  const cameraConfidenceValue = cameraVision?.confidence ?? cameraVision?.vision_confidence
+  const cameraConfidence = cameraConfidenceValue === undefined || cameraConfidenceValue === null
+    ? null
+    : Number(cameraConfidenceValue)
+  const cameraScan = cameraVision?.scan ?? cameraVision?.vision_scan
 
   return (
     <div className="page-content page-vision">
@@ -104,6 +121,31 @@ export default function AiVision({ apiUrl, apiStatus }) {
         <div className="vision-hero__copy"><span className="section-eyebrow"><Sparkles size={13} /> MODEL-ASSISTED ANALYSIS</span><h2>Look closer.<br /><em>Grow wiser.</em></h2><p>Analyze a leaf image using the FLORA vision model and view its confidence breakdown.</p></div>
         <div className="vision-hero__status"><span className="vision-hero__leaf"><Leaf size={23} /></span><StatusBadge status={apiStatus} label={apiStatus === 'online' ? 'AI model available' : apiStatus === 'loading' ? 'Checking model' : 'Model offline'} /><span>Leaf-condition classifier</span></div>
       </section>
+
+      <GlassCard className="camera-stream-card">
+        <div className="card-heading">
+          <div><span className="section-eyebrow">LIVE ESP32-CAM</span><h3>Foto terbaru dari kamera</h3><p>Foto dan hasil AI muncul otomatis setelah ESP32 mengirimkannya lewat MQTT.</p></div>
+          <StatusBadge
+            status={mqttStatus === 'connected' ? (cameraImage ? 'online' : 'connected') : mqttStatus}
+            label={cameraImage ? 'Foto diterima' : mqttStatus === 'connected' ? 'Menunggu foto' : 'MQTT terputus'}
+          />
+        </div>
+        <div className="camera-stream-layout">
+          <div className="camera-stream-frame">
+            {cameraImage
+              ? <img src={cameraImage.imageUrl} alt="Foto terbaru dari ESP32-CAM" />
+              : <div className="camera-stream-empty"><Camera size={25} /><span>Belum ada foto kamera pada sesi ini</span><small>Buka Robot Control dan tekan Capture Photo.</small></div>}
+          </div>
+          <div className="camera-stream-details">
+            <span className="section-eyebrow">HASIL PEMINDAIAN TERAKHIR</span>
+            <strong>{cameraPrediction || 'Menunggu hasil AI'}</strong>
+            <span>{cameraConfidence !== null && Number.isFinite(cameraConfidence) ? `Confidence ${cameraConfidence.toFixed(2)}%` : 'Confidence belum tersedia'}</span>
+            {cameraScan !== undefined && cameraScan !== null && <small>Scan #{cameraScan}</small>}
+            {cameraImage?.receivedAt && <small>Foto diterima {new Date(cameraImage.receivedAt).toLocaleString('id-ID')}</small>}
+            {!cameraPrediction && cameraImage && <small>Foto sudah diterima. Hasil AI bisa menyusul atau tidak tersedia jika Railway gagal diakses.</small>}
+          </div>
+        </div>
+      </GlassCard>
 
       <div className="vision-layout">
         <GlassCard className="image-analysis-card">

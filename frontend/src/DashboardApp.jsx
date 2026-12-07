@@ -15,13 +15,17 @@ const mqttDataTopic = import.meta.env.VITE_MQTT_DATA_TOPIC || 'florav2/telemetry
 const mqttStatusTopic = import.meta.env.VITE_MQTT_STATUS_TOPIC || 'florav2/status'
 const mqttVisionTopic = import.meta.env.VITE_MQTT_VISION_TOPIC || 'florav2/vision'
 const mqttAlertTopic = import.meta.env.VITE_MQTT_ALERT_TOPIC || 'florav2/alert'
+const mqttImageTopic = import.meta.env.VITE_MQTT_IMAGE_TOPIC || 'florav2/image'
 const mqttControlTopic = import.meta.env.VITE_MQTT_CONTROL_TOPIC || 'florav2/control'
-const defaultMqttTopics = import.meta.env.VITE_MQTT_TOPICS || [
+const configuredMqttTopics = import.meta.env.VITE_MQTT_TOPICS || [
   mqttDataTopic,
   mqttStatusTopic,
   mqttVisionTopic,
   mqttAlertTopic,
 ].join('\n')
+const defaultMqttTopics = [...new Set([...configuredMqttTopics.split(/[\n,]+/), mqttImageTopic, mqttVisionTopic]
+  .map((topic) => topic.trim())
+  .filter(Boolean))].join('\n')
 
 function currentTime() {
   return new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date())
@@ -42,7 +46,7 @@ export default function DashboardApp({ onBackToLanding }) {
     port: import.meta.env.VITE_MQTT_WS_PORT || '8084',
     path: import.meta.env.VITE_MQTT_WS_PATH || '/mqtt',
   }
-  const mqtt = useMqtt(mqttBroker)
+  const mqtt = useMqtt({ ...mqttBroker, imageTopic: mqttImageTopic, visionTopic: mqttVisionTopic })
 
   const refreshApi = useCallback(async (url = apiUrl) => {
     setApiStatus('loading')
@@ -76,14 +80,21 @@ export default function DashboardApp({ onBackToLanding }) {
     mqtt.connect({
       username: mqttUsername,
       password: mqttPassword,
-      topics: mqttTopics.split(/[\n,]+/),
+      topics: [...mqttTopics.split(/[\n,]+/), mqttImageTopic, mqttVisionTopic],
     })
   }
 
   const pages = {
     overview: <Overview apiStatus={apiStatus} modelHealth={modelHealth} mqttStatus={mqtt.status} messages={mqtt.messages} onNavigate={setActivePage} />,
     plants: <PlantMonitoring messages={mqtt.messages} mqttStatus={mqtt.status} />,
-    vision: <AiVision apiUrl={apiUrl} apiStatus={apiStatus} />,
+    vision: <AiVision
+      apiUrl={apiUrl}
+      apiStatus={apiStatus}
+      mqttStatus={mqtt.status}
+      mqttMessages={mqtt.messages}
+      mqttImageTopic={mqttImageTopic}
+      mqttVisionTopic={mqttVisionTopic}
+    />,
     irrigation: <Irrigation
       mqttStatus={mqtt.status}
       mqttMessages={mqtt.messages}

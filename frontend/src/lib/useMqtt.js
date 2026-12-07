@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export default function useMqtt({ host, port, path }) {
+export default function useMqtt({ host, port, path, imageTopic = 'florav2/image', visionTopic = 'florav2/vision' }) {
   const clientRef = useRef(null)
   const attemptRef = useRef(0)
+  const imageUrlRef = useRef(null)
   const [status, setStatus] = useState('disconnected')
   const [error, setError] = useState('')
   const [messages, setMessages] = useState([])
@@ -24,6 +25,8 @@ export default function useMqtt({ host, port, path }) {
     const previous = clientRef.current
     clientRef.current = null
     if (previous) previous.end(true)
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current)
+    imageUrlRef.current = null
     setError('')
     setMessages([])
     setStatus('connecting')
@@ -87,16 +90,30 @@ export default function useMqtt({ host, port, path }) {
     })
     client.on('message', (topic, payload) => {
       if (clientRef.current !== client) return
+      const receivedAt = new Date().toISOString()
+      if (topic === imageTopic) {
+        const imageUrl = URL.createObjectURL(new Blob([payload], { type: 'image/jpeg' }))
+        if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current)
+        imageUrlRef.current = imageUrl
+        const imageMessage = {
+          topic,
+          payload: `JPEG diterima (${payload.byteLength ?? payload.length ?? 0} byte)`,
+          imageUrl,
+          receivedAt,
+        }
+        setMessages((previous) => [imageMessage, ...previous.filter((message) => message.topic !== imageTopic && message.topic !== visionTopic)].slice(0, 50))
+        return
+      }
       let text
       try {
         text = new TextDecoder().decode(payload)
       } catch {
         text = String(payload)
       }
-      const message = { topic, payload: text, receivedAt: new Date().toISOString() }
+      const message = { topic, payload: text, receivedAt }
       setMessages((previous) => [message, ...previous].slice(0, 50))
     })
-  }, [host, path, port])
+  }, [host, imageTopic, path, port, visionTopic])
 
   const publish = useCallback((topic, payload, { qos = 1, retain = false } = {}) => new Promise((resolve, reject) => {
     const client = clientRef.current
@@ -121,6 +138,8 @@ export default function useMqtt({ host, port, path }) {
     const client = clientRef.current
     clientRef.current = null
     if (client) client.end(true)
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current)
+    imageUrlRef.current = null
   }, [])
 
   return { status, error, messages, subscribedTopics, connect, disconnect, publish }

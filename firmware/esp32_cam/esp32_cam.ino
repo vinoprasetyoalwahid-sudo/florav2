@@ -587,15 +587,16 @@ void captureAndSend() {
   uint32_t imageSize = fb->len;
   Serial.printf("[CAM SUCCESS] Berhasil capture foto asli OV2640: %u bytes\n", (unsigned int)imageSize);
 
-  // 1. Jalankan inferensi TFLite Cloud di Railway jika WiFi & backend aktif
-  VisionResultPacket cloudResult = {};
-  bool hasCloud = queryCloudAiVision(imageBuffer, imageSize, &cloudResult);
-
-  // 2. Kirim frame gambar asli via ESP-NOW ke ESP32 Utama
+  // Kirim foto ke ESP32 Utama lebih dulu agar dashboard bisa menampilkannya
+  // tanpa menunggu inferensi cloud selesai.
   sendImageBufferESPNow(imageBuffer, imageSize, scanCounter);
   delay(50);
 
-  // 3. Kirim hasil klasifikasi AI asli
+  // Setelah foto terkirim, jalankan inferensi TFLite cloud di Railway.
+  VisionResultPacket cloudResult = {};
+  bool hasCloud = queryCloudAiVision(imageBuffer, imageSize, &cloudResult);
+
+  // Kirim hasil klasifikasi ke ESP32 Utama agar diteruskan ke dashboard.
   sendScanResult(scanCounter, imageSize, hasCloud ? &cloudResult : nullptr);
 
   // Bebaskan framebuffer kamera

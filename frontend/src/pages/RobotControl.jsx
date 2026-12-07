@@ -54,7 +54,8 @@ export default function RobotControl({
 
   const pumpActive = t.pump_active === true
   const liveFireDetected = fireSensorSignal(t)
-  const flameChannels = Array.isArray(t.fire_channels) && t.fire_channels.length === 5 ? t.fire_channels : [false, false, false, false, false]
+  const flameChannels = ctrl.telemetryFresh && Array.isArray(t.fire_channels) && t.fire_channels.length === 5 ? t.fire_channels : null
+  const flameStatusKnown = ctrl.telemetryFresh && liveFireDetected !== null
   const fireDirection = String(t.fire_direction || 'NONE')
   const plants = Array.isArray(t.plants) ? t.plants : []
 
@@ -70,6 +71,8 @@ export default function RobotControl({
   }, [ctrl.telemetryFresh, t.servo_speed])
 
   const canSendSafeCmd = ctrl.deviceReady && !ctrl.isFireEmergency && !ctrl.isErrorState
+  const canTestPump = canSendSafeCmd && ['STATE_IDLE', 'STATE_MANUAL'].includes(fsmState) &&
+    t.motor_state === 'STOPPED' && servoState === 'STOPPED' && !pumpActive
   const fsmTone = ctrl.isFireEmergency || ctrl.isErrorState
     ? 'alert'
     : fsmState === 'STATE_RECORDING'
@@ -321,15 +324,18 @@ export default function RobotControl({
               <span className="section-eyebrow">CAMERA, PUMP &amp; FIRE MONITOR</span>
               <h3>ESP32-CAM, Relay Pompa &amp; Flame 5 Arah</h3>
             </div>
-            <StatusBadge status={ctrl.isFireEmergency ? 'alert' : 'healthy'} label={ctrl.isFireEmergency ? `API: ${fireDirection}` : 'Flame Clear'} />
+            <StatusBadge
+              status={ctrl.isFireEmergency ? 'alert' : flameStatusKnown ? 'healthy' : 'unavailable'}
+              label={ctrl.isFireEmergency ? `API: ${fireDirection}` : flameStatusKnown ? 'Flame Clear' : 'Menunggu data flame'}
+            />
           </div>
 
           <div className="servo-control-row">
             <button type="button" className="manual-capture-button" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('CAPTURE', 'CAPTURE PHOTO') }}>
               <Camera size={15} /> Capture Photo
             </button>
-            <button type="button" className="button button-water" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('PUMP_ON', 'PUMP ON') }}>
-              <Power size={14} /> Start Pump
+            <button type="button" className="button button-water" disabled={!canTestPump} onClick={() => { void ctrl.sendCommand('PUMP_ON', 'UJI POMPA') }}>
+              <Power size={14} /> Uji Pompa (5 dtk)
             </button>
             <button type="button" className="button button-water-outline" disabled={mqttStatus !== 'connected'} onClick={() => { void ctrl.sendCommand('PUMP_OFF', 'PUMP OFF') }}>
               <Power size={14} /> Stop Pump
@@ -338,10 +344,10 @@ export default function RobotControl({
 
           <div className="flame-channel-strip" aria-label="Status 5 sensor api">
             {flameChannelNames.map((name, idx) => (
-              <div className={`flame-pill ${flameChannels[idx] ? 'is-alert' : ''}`} key={name}>
+              <div className={`flame-pill ${flameChannels?.[idx] === true ? 'is-alert' : ''} ${!flameChannels ? 'is-unknown' : ''}`} key={name}>
                 <Flame size={13} />
                 <span>{name}</span>
-                <strong>{flameChannels[idx] ? 'API' : 'AMAN'}</strong>
+                <strong>{!flameChannels ? '—' : flameChannels[idx] ? 'API' : 'AMAN'}</strong>
               </div>
             ))}
           </div>
