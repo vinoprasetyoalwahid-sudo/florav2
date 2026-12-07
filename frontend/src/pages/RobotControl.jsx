@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import GlassCard from '../components/GlassCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
-import { findLatestAlert, findLatestVision, parseMqttObject, useMqttCommandCenter } from '../lib/floraMqtt.js'
+import { findLatestAlert, findLatestVision, fireSensorSignal, parseMqttObject, useMqttCommandCenter } from '../lib/floraMqtt.js'
 
 const unavailablePublisher = () => Promise.reject(new Error('MQTT publisher tidak tersedia.'))
 const flameChannelNames = ['Far Left', 'Left', 'Center', 'Right', 'Far Right']
@@ -53,6 +53,7 @@ export default function RobotControl({
   const autoLoop = t.auto_loop === true
 
   const pumpActive = t.pump_active === true
+  const liveFireDetected = fireSensorSignal(t)
   const flameChannels = Array.isArray(t.fire_channels) && t.fire_channels.length === 5 ? t.fire_channels : [false, false, false, false, false]
   const fireDirection = String(t.fire_direction || 'NONE')
   const plants = Array.isArray(t.plants) ? t.plants : []
@@ -146,7 +147,7 @@ export default function RobotControl({
           <div className="emergency-banner__copy">
             <Flame size={20} />
             <div>
-              <strong>{ctrl.isFireEmergency ? `FIRE EMERGENCY DETECTED (${fireDirection})` : `SYSTEM ERROR (${t.error_reason || 'CHECK HARDWARE'})`}</strong>
+              <strong>{ctrl.isFireEmergency ? (liveFireDetected ? `FIRE EMERGENCY · ${fireDirection}` : 'FIRE ALARM LATCHED · SENSOR CLEAR') : `SYSTEM ERROR (${t.error_reason || 'CHECK HARDWARE'})`}</strong>
               <span>Semua gerak otomatis, playback, dan penyiraman dihentikan. Periksa lokasi perangkat sebelum membersihkan status darurat.</span>
             </div>
           </div>

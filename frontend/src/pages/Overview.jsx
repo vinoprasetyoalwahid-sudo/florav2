@@ -6,6 +6,8 @@ import GlassCard from '../components/GlassCard.jsx'
 import SensorCard from '../components/SensorCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import { EmptyState } from '../components/Notice.jsx'
+import { getVisionHistory } from '../lib/visionHistory.js'
+import { fireSensorSignal, isFireEmergencyLatched } from '../lib/floraMqtt.js'
 
 const sensors = [
   { kind: 'temperature', title: 'Air temperature', sensor: 'DHT22', unit: '°C', icon: Thermometer },
@@ -21,7 +23,6 @@ const sensorKeys = [
 ]
 const fireKeys = ['fire_detected', 'flame_detected', 'smoke_detected', 'fire_alarm', 'fire_status', 'flame_status', 'fire', 'flame']
 const visionKeys = ['vision_prediction', 'vision_confidence']
-const riskKeys = ['sensor_risk', 'risk_prediction', 'risk_level', 'environmental_risk', 'sensor_confidence', 'risk_confidence']
 
 function parsePayload(message) {
   try {
@@ -70,29 +71,6 @@ function displayLevel(level) {
   return level ? `${level[0]}${level.slice(1).toLowerCase()}` : 'Menunggu data'
 }
 
-function fireSignal(data) {
-  const explicitKeys = ['fire_detected', 'flame_detected', 'smoke_detected', 'fire_alarm']
-  const statusKeys = ['fire_status', 'flame_status', 'fire', 'flame']
-  const signal = (value) => {
-    if (value === true || value === 1) return true
-    if (value === false || value === 0) return false
-    const label = String(value ?? '').trim().toUpperCase()
-    if (['TRUE', 'YES', 'DETECTED', 'FIRE', 'ALERT', 'HIGH', 'ON'].includes(label)) return true
-    if (['FALSE', 'NO', 'CLEAR', 'NORMAL', 'SAFE', 'NONE', 'LOW', 'OFF', 'MEDIUM'].includes(label)) return false
-    return null
-  }
-
-  for (const key of explicitKeys) {
-    if (Object.prototype.hasOwnProperty.call(data, key)) return signal(data[key])
-  }
-  for (const key of statusKeys) {
-    if (!Object.prototype.hasOwnProperty.call(data, key)) continue
-    if ((key === 'fire' || key === 'flame') && typeof data[key] === 'number') continue
-    return signal(data[key])
-  }
-  return null
-}
-
 function visionPrediction(data) {
   if (data?.vision_connected === false || String(data?.vision_prediction || '').toUpperCase() === 'STALE') return null
   const value = firstValue(data, ['vision_prediction', 'prediction', 'Prediction'])
@@ -122,9 +100,9 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
   const modelClasses = modelHealth?.classes || ['Healthy', 'Powdery', 'Rust']
   const parsedMessages = messages.map((message) => ({ message, data: parsePayload(message) })).filter((entry) => entry.data)
   const sensorEntry = parsedMessages.find(({ data }) => hasAnyKey(data, sensorKeys))
-  const fireEntry = parsedMessages.find(({ data }) => hasAnyKey(data, fireKeys))
+  const fireEntry = parsedMessages.find(({ message, data }) => message.topic?.includes('telemetry') && hasAnyKey(data, fireKeys))
+    || parsedMessages.find(({ data }) => hasAnyKey(data, fireKeys))
   const visionEntry = parsedMessages.find(({ message, data }) => hasAnyKey(data, visionKeys) || (message.topic?.includes('vision') && hasAnyKey(data, ['prediction', 'Prediction', 'confidence', 'Confidence'])))
-  const riskEntry = parsedMessages.find(({ message, data }) => hasAnyKey(data, riskKeys) || ((message.topic?.includes('telemetry') || message.topic?.includes('sensor')) && hasAnyKey(data, ['prediction', 'Prediction', 'Prediksi'])))
   const sensorData = sensorEntry?.data || {}
   const temperature = readNumber(sensorData, ['temperature', 'Temperature', 'temp', 'air_temperature'])
   const humidity = readNumber(sensorData, ['humidity', 'Humidity', 'air_humidity'])
@@ -132,13 +110,16 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
   const temperatureLevel = sensorLevel(sensorData, ['temperature_status', 'temp_status'], temperature, 18, 30)
   const humidityLevel = sensorLevel(sensorData, ['humidity_status', 'air_humidity_status'], humidity, 40, 70)
   const soilLevel = sensorLevel(sensorData, ['soil_status', 'soil_moisture_status'], soil, 30, 70)
-  const fireDetected = fireSignal(fireEntry?.data || sensorData)
-  const prediction = visionPrediction(visionEntry?.data || {})
-  const riskData = riskEntry?.data || sensorData
-  const environmentalRisk = normalizeLevel(firstValue(riskData, ['sensor_risk', 'risk_prediction', 'risk_level', 'environmental_risk', 'prediction', 'Prediction', 'Prediksi']))
-  const confidenceKeys = ['sensor_confidence', 'risk_confidence', ...((riskEntry?.message.topic?.includes('telemetry') || riskEntry?.message.topic?.includes('sensor')) ? ['confidence', 'Confidence'] : [])]
-  const riskConfidence = readNumber(riskData, confidenceKeys)
-  const confidencePercent = riskConfidence !== null && riskConfidence > 0 && riskConfidence <= 1 ? riskConfidence * 100 : riskConfidence
+  const fireData = fireEntry?.data || sensorData
+  const fireDetected = fireSensorSignal(fireData)
+  const fireLatched = isFireEmergencyLatched(fireData)
+  const latestVisionRecord = getVisionHistory()[0] || null
+  const savedPrediction = visionPrediction({ prediction: latestVisionRecord?.prediction })
+  const prediction = savedPrediction || visionPrediction(visionEntry?.data || {})
+  const predictionConfidence = savedPrediction
+    ? readNumber({ confidence: latestVisionRecord?.confidence }, ['confidence'])
+    : readNumber(visionEntry?.data || {}, ['vision_confidence', 'confidence', 'Confidence'])
+  const confidencePercent = predictionConfidence
   const pumpActive = typeof sensorData.pump_active === 'boolean' ? sensorData.pump_active : null
   const wateringStatus = String(sensorData.watering_status || '').toUpperCase()
   const availableSensors = [temperature !== null || temperatureLevel !== null, humidity !== null || humidityLevel !== null, soil !== null || soilLevel !== null, fireDetected !== null].filter(Boolean).length
@@ -146,28 +127,20 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
     { ...sensors[0], value: temperature, condition: displayLevel(temperatureLevel), status: temperatureLevel?.toLowerCase() || 'unavailable', updatedAt: messageTime(sensorEntry) },
     { ...sensors[1], value: humidity, condition: displayLevel(humidityLevel), status: humidityLevel?.toLowerCase() || 'unavailable', updatedAt: messageTime(sensorEntry) },
     { ...sensors[2], value: soil, condition: displayLevel(soilLevel), status: soilLevel?.toLowerCase() || 'unavailable', updatedAt: messageTime(sensorEntry), detail: wateringStatus ? `Penyiraman: ${wateringStatus.replaceAll('_', ' ').toLowerCase()}` : '' },
-    { ...sensors[3], value: fireDetected === null ? null : fireDetected ? 'ALERT' : 'AMAN', condition: fireDetected === null ? 'Menunggu data' : fireDetected ? 'Api terdeteksi' : 'Normal', status: fireDetected === null ? 'unavailable' : fireDetected ? 'alert' : 'healthy', detected: fireDetected === true, updatedAt: messageTime(fireEntry || sensorEntry) },
+    { ...sensors[3], value: fireDetected === true ? 'ALERT' : fireLatched === true ? 'RESET' : fireDetected === false ? 'AMAN' : null, condition: fireDetected === true ? 'Api terdeteksi' : fireLatched === true ? 'Sensor aman · alarm terkunci' : fireDetected === false ? 'Normal' : 'Menunggu data', status: fireDetected === true ? 'alert' : fireLatched === true ? 'warning' : fireDetected === false ? 'healthy' : 'unavailable', detected: fireDetected === true, updatedAt: messageTime(fireEntry || sensorEntry) },
   ]
   const recommendationRows = [
     {
-      condition: 'Kekeringan tanah', state: soilLevel === null ? ['Menunggu data soil', 'pending'] : soilLevel === 'LOW' ? ['Terpantau', 'alert'] : ['Tidak terdeteksi', 'clear'],
-      solution: 'Periksa sumber air dan status pompa. Jika penyiraman otomatis aktif, tunggu pembacaan soil setelah siklus; siram bertahap bila tanah tetap kering.',
+      condition: 'Healthy', state: prediction === null ? ['Menunggu prediksi AI', 'pending'] : prediction === 'Healthy' ? ['Prediksi saat ini', 'clear'] : ['Bukan prediksi saat ini', 'clear'],
+      solution: 'Pertahankan pencahayaan, sirkulasi udara, dan penyiraman sesuai kelembapan tanah. Lanjutkan pemantauan berkala.',
     },
     {
-      condition: 'Udara lembap', state: humidityLevel === null ? ['Menunggu data kelembapan', 'pending'] : humidityLevel === 'HIGH' ? ['Terpantau', 'watch'] : ['Tidak terdeteksi', 'clear'],
-      solution: 'Tambah sirkulasi udara dan jarak antartanaman. Kurangi penyiraman berlebih, hindari membasahi daun, lalu periksa tanda jamur.',
+      condition: 'Powdery mildew', state: prediction === null ? ['Menunggu prediksi AI', 'pending'] : prediction === 'Powdery' ? ['Prediksi saat ini', 'watch'] : ['Bukan prediksi saat ini', 'clear'],
+      solution: 'Pisahkan tanaman yang terindikasi, buang bagian daun yang terdampak, beri ruang dan sirkulasi udara yang cukup, lalu periksa tanaman di sekitarnya.',
     },
     {
-      condition: 'Kebakaran / api', state: fireDetected === null ? ['Menunggu sensor api', 'pending'] : fireDetected ? ['Terdeteksi', 'alert'] : ['Normal', 'clear'],
-      solution: 'Jika api terdeteksi, segera menjauh ke tempat aman dan beri tahu orang dewasa atau petugas. Jangan mendekati api maupun perangkat listrik.',
-    },
-    {
-      condition: 'Rust (karat daun)', state: prediction === 'Rust' ? ['Terdeteksi AI', 'alert'] : prediction === null ? ['Menunggu analisis daun', 'pending'] : ['Tidak terdeteksi', 'clear'],
-      solution: 'Pisahkan tanaman yang terindikasi, buang daun yang terdampak dengan alat bersih, dan tingkatkan sirkulasi udara. Minta saran ahli tanaman sebelum memakai produk perawatan.',
-    },
-    {
-      condition: 'Powdery mildew', state: prediction === 'Powdery' ? ['Terdeteksi AI', 'alert'] : prediction === null ? ['Menunggu analisis daun', 'pending'] : ['Tidak terdeteksi', 'clear'],
-      solution: 'Pisahkan tanaman yang terindikasi, buang bagian daun yang terdampak, beri ruang dan cahaya yang cukup, lalu cek tanaman di sekitarnya.',
+      condition: 'Rust', state: prediction === null ? ['Menunggu prediksi AI', 'pending'] : prediction === 'Rust' ? ['Prediksi saat ini', 'alert'] : ['Bukan prediksi saat ini', 'clear'],
+      solution: 'Pisahkan tanaman yang terindikasi, singkirkan daun terdampak dengan alat bersih, dan tingkatkan sirkulasi udara. Minta saran ahli sebelum memakai produk perawatan.',
     },
   ]
   return (
@@ -212,7 +185,7 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
             <div className="health-row"><span className="health-row__icon"><Leaf size={17} /></span><span><strong>Plant condition</strong><small>{prediction ? `Hasil klasifikasi: ${prediction}` : 'Belum ada hasil klasifikasi gambar'}</small></span><span className="health-row__state">{prediction || '—'}</span></div>
             <div className="health-row"><span className="health-row__icon"><Activity size={17} /></span><span><strong>AI model</strong><small>{modelHealth ? `Ready · ${(modelClasses).join(', ')}` : 'Status model dari API'}</small></span><span className="health-row__state">{modelHealth ? <Check size={15} /> : '—'}</span></div>
           </div>
-          <div className="health-footer"><StatusBadge status={apiStatus} label={apiStatus === 'online' ? 'Backend is reachable' : 'Backend status unavailable'} /><span className="health-footer__note">{fireDetected === null ? 'Status api menunggu payload sensor' : fireDetected ? 'Peringatan api terdeteksi' : 'Sensor api normal'}</span></div>
+          <div className="health-footer"><StatusBadge status={apiStatus} label={apiStatus === 'online' ? 'Backend is reachable' : 'Backend status unavailable'} /><span className="health-footer__note">{fireDetected === true ? 'Peringatan api terdeteksi' : fireLatched === true ? 'Sensor api aman; alarm perlu di-reset' : fireDetected === false ? 'Sensor api normal' : 'Status api menunggu payload sensor'}</span></div>
         </GlassCard>
 
         <GlassCard className="irrigation-overview-card">
@@ -243,26 +216,21 @@ export default function Overview({ apiStatus, modelHealth, mqttStatus, messages 
         </GlassCard>
       </div>
 
-      <div className="safety-note"><Flame size={16} /><span>Status api baru tampil jika ada field deteksi api pada payload MQTT. Data kosong tidak dianggap sebagai kondisi aman.</span><Wind size={16} className="safety-note__wind" /></div>
+      <div className="safety-note"><Flame size={16} /><span>{fireDetected ? 'Api terdeteksi oleh sensor. Periksa lokasi dengan aman.' : fireLatched ? 'Sensor api sudah tidak aktif, tetapi alarm sistem masih terkunci. Buka Robot Control untuk membersihkannya.' : 'Status api mengikuti kanal flame aktif pada telemetri MQTT.'}</span><Wind size={16} className="safety-note__wind" /></div>
 
       <section className="overview-guidance" aria-labelledby="overview-guidance-title">
         <GlassCard className="overview-guidance-card">
           <div className="card-heading overview-guidance__heading">
-            <div><span className="section-eyebrow">FIELD GUIDE</span><h3 id="overview-guidance-title">Label kondisi &amp; rekomendasi solusi</h3><p>Status diperbarui dari payload MQTT; kondisi tanpa data tidak dianggap aman atau terdeteksi.</p></div>
+            <div><span className="section-eyebrow">AI VISION</span><h3 id="overview-guidance-title">Prediksi kondisi daun &amp; rekomendasi</h3><p>Label dan solusi mengikuti hasil prediksi AI Vision terakhir.</p></div>
             <span className="card-heading__icon card-heading__icon--blue"><Sprout size={19} /></span>
           </div>
 
           <div className="environment-risk-summary">
-            <div><span className="section-eyebrow">PREDIKSI RISIKO LINGKUNGAN</span><strong>{displayLevel(environmentalRisk)}</strong></div>
-            <div>{confidencePercent === null ? <small>Confidence menunggu data model</small> : <small>Confidence {confidencePercent.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%</small>}</div>
+            <div><span className="section-eyebrow">PREDIKSI AI TERAKHIR</span><strong>{prediction || 'Belum ada prediksi'}</strong></div>
+            <div>{confidencePercent === null ? <small>Confidence menunggu hasil AI Vision</small> : <small>Confidence {confidencePercent.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%</small>}</div>
           </div>
 
-          <div className="level-legend" aria-label="Arti label Low Medium High">
-            <div className="level-guide level-guide--low"><span>Low</span><small>Di bawah batas rendah sensor</small></div>
-            <div className="level-guide level-guide--medium"><span>Medium</span><small>Di antara batas rendah dan tinggi</small></div>
-            <div className="level-guide level-guide--high"><span>High</span><small>Mencapai atau melewati batas tinggi</small></div>
-          </div>
-          <p className="overview-guidance__note">Batas awal mengikuti konfigurasi firmware FLORA v2: suhu 18/30 °C, kelembapan udara 40/70%, dan kelembapan tanah 30/70%. Nilai dapat disesuaikan di esp32_main.ino.</p>
+          <p className="overview-guidance__note">Hasil AI Vision terakhir disimpan di browser ini. Unggah foto daun di halaman AI Vision untuk memperbarui prediksi dan rekomendasinya.</p>
 
           <div className="overview-guidance__table-wrap">
             <table className="recommendation-table">

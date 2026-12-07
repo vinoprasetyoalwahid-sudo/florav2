@@ -2062,7 +2062,7 @@ void serviceMQTT() {
     mqttClient.publish(FLORA_MQTT_STATUS_TOPIC, "online", true);
     mqttClient.subscribe(FLORA_MQTT_CONTROL_TOPIC, 1);
     telemetryDirty = true;
-    if (flameDetected || fireEmergencyLatched) {
+    if (flameDetected) {
       publishAlertMQTT("FIRE_DETECTED", fireDirection);
     }
   } else {
@@ -2145,7 +2145,8 @@ void publishTelemetryMQTT(bool force) {
 #endif
   payload += "\"watering_status\":\"" + String(currentState == STATE_WATERING ? "WATERING" : (pumpActive ? "MANUAL_ON" : "STANDBY")) + "\",";
 
-  payload += "\"fire_detected\":" + String((flameDetected || fireEmergencyLatched) ? "true" : "false") + ",";
+  payload += "\"fire_detected\":" + String(flameDetected ? "true" : "false") + ",";
+  payload += "\"fire_emergency_latched\":" + String(fireEmergencyLatched ? "true" : "false") + ",";
   payload += "\"fire_direction\":\"" + String(fireDirection) + "\",";
   payload += "\"fire_channels\":[";
   for (int i = 0; i < 5; i++) {
@@ -2526,8 +2527,29 @@ void executeCommand(const char* rawCmd, bool fromMqtt) {
     return;
   }
   if (upper.startsWith("WATER_PLANT ")) {
-    int idx = upper.substring(12).toInt();
-    startWateringPlant((uint8_t)constrain(idx, 0, plantCount - 1));
+    String plantArg = upper.substring(12);
+    plantArg.trim();
+    bool validIndex = plantArg.length() > 0;
+    for (size_t i = 0; i < plantArg.length(); i++) {
+      if (!isDigit(plantArg[i])) validIndex = false;
+    }
+    int idx = validIndex ? plantArg.toInt() : -1;
+    if (idx < 0 || idx >= plantCount) {
+      Serial.printf("[WATERING] Ditolak: indeks tanaman '%s' tidak valid.\n", plantArg.c_str());
+      return;
+    }
+    if (currentState == STATE_PLAYBACK || currentState == STATE_AUTO) {
+      stopPlayback("MANUAL_WATERING_REQUEST");
+    }
+    if ((currentState != STATE_IDLE && currentState != STATE_MANUAL) || pumpActive ||
+        motorState != MOTOR_STOPPED || servoState != SERVO_STOPPED) {
+      Serial.printf("[WATERING] Tanaman #%d ditolak: sistem sedang sibuk (%s).\n",
+                    idx + 1, fsmStateName(currentState));
+      return;
+    }
+    if (!startWateringPlant((uint8_t)idx)) {
+      Serial.printf("[WATERING] Siklus manual tanaman #%d gagal dimulai.\n", idx + 1);
+    }
     return;
   }
 

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ArrowLeft, ArrowRight, Camera, Clock3, Droplets, Home, MapPin, Power, Radio, Sprout, Square, Waves } from 'lucide-react'
 import GlassCard from '../components/GlassCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
@@ -14,6 +15,7 @@ export default function Irrigation({
   mqttDataTopic = 'florav2/telemetry',
   mqttStatusTopic = 'florav2/status',
 }) {
+  const [wateringPlantSelection, setWateringPlantSelection] = useState(null)
   const ctrl = useMqttCommandCenter({
     mqttStatus,
     mqttMessages,
@@ -31,14 +33,27 @@ export default function Irrigation({
   const pumpActive = ctrl.telemetryFresh && t.pump_active === true
   const wateringStatus = ctrl.telemetryFresh && t.watering_status ? String(t.watering_status).replaceAll('_', ' ') : 'STANDBY'
   const autoEnabled = ctrl.telemetryFresh ? t.auto_watering_enabled !== false : false
-  const activePlant = Number.isFinite(Number(t.active_plant_index)) ? `Tanaman #${Number(t.active_plant_index) + 1}` : 'Not assigned'
+  const activePlantIndex = Number.isInteger(Number(t.active_plant_index)) ? Number(t.active_plant_index) : 0
+  const plants = Array.isArray(t.plants) && t.plants.length > 0 ? t.plants : [{ id: activePlantIndex }]
+  const defaultWateringPlant = plants.some((plant) => Number(plant.id) === activePlantIndex)
+    ? activePlantIndex
+    : Number(plants[0].id)
+  const selectedPlantIndex = wateringPlantSelection !== null && plants.some((plant) => Number(plant.id) === wateringPlantSelection)
+    ? wateringPlantSelection
+    : defaultWateringPlant
+  const activePlant = `Tanaman #${activePlantIndex + 1}`
+  const selectedPlant = `Tanaman #${selectedPlantIndex + 1}`
+  const wateringCycleActive = ctrl.telemetryFresh && t.fsm_state === 'STATE_WATERING'
+  const wateringRequestAllowed = ['STATE_IDLE', 'STATE_MANUAL', 'STATE_PLAYBACK', 'STATE_AUTO'].includes(t.fsm_state)
   const virtualPosPct = Number.isFinite(Number(t.virtual_pos_pct)) ? `${Number(t.virtual_pos_pct).toFixed(1)}% (${t.virtual_pos_ms ?? 0} ms)` : 'Belum homed'
   const canOperatePump = ctrl.deviceReady && !ctrl.isFireEmergency && !ctrl.isErrorState
+  const canStartWateringCycle = canOperatePump && wateringRequestAllowed && !wateringCycleActive && !pumpActive
+  const canStartManualPump = canOperatePump && ['STATE_IDLE', 'STATE_MANUAL'].includes(t.fsm_state) && !wateringCycleActive && !pumpActive
 
   const detailItems = [
     { label: 'Soil condition', value: soilValid ? `${soilStatus} (${soilPercent.toFixed(1)}%)` : 'Awaiting sensor data', icon: Sprout },
     { label: 'Irrigation mode', value: ctrl.telemetryFresh ? (autoEnabled ? 'Automatic + Manual' : 'Manual only') : 'Not configured', icon: Waves },
-    { label: 'Target plant', value: ctrl.telemetryFresh ? activePlant : 'Not assigned', icon: Sprout },
+    { label: 'Target plant', value: ctrl.telemetryFresh ? selectedPlant : 'Not assigned', icon: Sprout },
     { label: 'Watering point', value: ctrl.telemetryFresh ? virtualPosPct : 'Not assigned', icon: MapPin },
   ]
 
@@ -192,15 +207,33 @@ export default function Irrigation({
 
         <GlassCard className="irrigation-control-card">
           <div className="card-heading"><div><span className="section-eyebrow">CONTROL PANEL</span><h3>Watering controls</h3></div><span className="card-heading__icon"><Power size={17} /></span></div>
-          <div className="mode-switch" role="group" aria-label="Irrigation mode">
-            <button type="button" className={autoEnabled ? 'is-selected' : ''} disabled={!canOperatePump} onClick={() => { void ctrl.sendCommand('MODE_AUTO', 'MODE AUTO') }}>Auto Routine</button>
-            <button type="button" className={!autoEnabled ? 'is-selected' : ''} disabled={!canOperatePump} onClick={() => { void ctrl.sendCommand('STOP_AUTO', 'STOP AUTO') }}>Manual Control</button>
+          <div className="disabled-control-note"><span>{!ctrl.telemetryFresh ? 'Menunggu telemetri ESP32.' : autoEnabled ? 'Penyiraman otomatis aktif di firmware; siklus tanaman juga bisa dimulai manual di bawah.' : 'Pemicu otomatis nonaktif di firmware; penyiraman manual tetap tersedia.'}</span></div>
+          <div className="manual-watering-cycle">
+            <label className="field-label" htmlFor="watering-target">Pilih tanaman untuk siklus manual</label>
+            <select
+              id="watering-target"
+              className="text-input"
+              value={selectedPlantIndex}
+              disabled={!ctrl.telemetryFresh || wateringCycleActive}
+              onChange={(event) => setWateringPlantSelection(Number(event.target.value))}
+            >
+              {plants.map((plant) => <option key={plant.id} value={plant.id}>Tanaman #{Number(plant.id) + 1}</option>)}
+            </select>
+            <button
+              type="button"
+              className="button button-water"
+              disabled={!canStartWateringCycle}
+              onClick={() => { void ctrl.sendCommand(`WATER_PLANT ${selectedPlantIndex}`, `SIKLUS SIRAM ${selectedPlantIndex + 1}`) }}
+            >
+              <Droplets size={16} /> Jalankan siklus penyiraman
+            </button>
+            <small className="manual-watering-help">ESP32 mengatur carriage dan pompa, lalu berhenti saat sensor pulih atau batas aman waktu tercapai.</small>
           </div>
           <div className="pump-actions">
-            <button type="button" className="button button-water" disabled={!canOperatePump} onClick={() => { void ctrl.sendCommand('PUMP_ON', 'PUMP ON') }}><Power size={16} /> Start pump</button>
+            <button type="button" className="button button-water" disabled={!canStartManualPump} onClick={() => { void ctrl.sendCommand('PUMP_ON', 'PUMP ON') }}><Power size={16} /> Start pump</button>
             <button type="button" className="button button-water-outline" disabled={mqttStatus !== 'connected'} onClick={() => { void ctrl.sendCommand('PUMP_OFF', 'PUMP OFF') }}><Power size={16} /> Stop pump</button>
           </div>
-          <div className="disabled-control-note"><span>{canOperatePump ? 'Pompa manual dibatasi durasi aman firmware (5 detik) per aktivasi.' : 'Hubungkan MQTT & pastikan ESP32 online (tanpa darurat api) untuk menyalakan pompa.'}</span></div>
+          <div className="disabled-control-note"><span>{canOperatePump ? 'Start pump menjalankan pompa langsung dan dibatasi durasi firmware (5 detik).' : 'Hubungkan MQTT & pastikan ESP32 online (tanpa darurat api) untuk mengendalikan pompa.'}</span></div>
         </GlassCard>
 
         <GlassCard className="manual-motor-card">

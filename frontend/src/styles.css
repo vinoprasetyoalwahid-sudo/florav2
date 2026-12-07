@@ -392,6 +392,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .mode-switch button { min-height: 33px; color: #8c9b8d; background: transparent; border: 0; border-radius: 8px; font-size: 8px; font-weight: 680; }
 .mode-switch button:disabled { opacity: 1; }
 .mode-switch button:first-child { color: #78917a; background: rgba(255,255,255,.6); }
+.manual-watering-cycle { display: grid; gap: 7px; margin-top: 9px; }
+.manual-watering-cycle .field-label { margin: 0; }
+.manual-watering-cycle .text-input { min-height: 35px; }
+.manual-watering-cycle .button { width: 100%; min-height: 36px; justify-content: center; font-size: 9px; }
+.manual-watering-help { color: #758a81; font-size: 8px; line-height: 1.5; }
 .pump-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .pump-actions .button { min-height: 34px; flex: 1; padding: 0 8px; font-size: 8px; }
 .disabled-control-note { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: #8c9d96; font-size: 8px; line-height: 1.5; }

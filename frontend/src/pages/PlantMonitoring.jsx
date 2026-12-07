@@ -3,7 +3,7 @@ import GlassCard from '../components/GlassCard.jsx'
 import SensorCard from '../components/SensorCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import { EmptyState } from '../components/Notice.jsx'
-import { findLatestTelemetry, parseMqttObject } from '../lib/floraMqtt.js'
+import { findLatestTelemetry, fireSensorSignal, isFireEmergencyLatched, parseMqttObject } from '../lib/floraMqtt.js'
 
 function formatTime(timestamp) {
   return new Date(timestamp).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
@@ -16,8 +16,12 @@ export default function PlantMonitoring({ messages = [], mqttStatus }) {
   const tempVal = Number.isFinite(Number(data?.temperature)) ? Number(data.temperature) : null
   const humVal = Number.isFinite(Number(data?.humidity)) ? Number(data.humidity) : null
   const soilVal = Number.isFinite(Number(data?.soil_moisture)) ? Number(data.soil_moisture) : null
-  const fireDetected = typeof data?.fire_detected === 'boolean' ? data.fire_detected : null
+  const fireDetected = fireSensorSignal(data)
+  const fireLatched = isFireEmergencyLatched(data)
   const fireDirection = data?.fire_direction ? String(data.fire_direction) : 'NONE'
+  const activeFlameChannels = Array.isArray(data?.fire_channels)
+    ? data.fire_channels.map((active, index) => active === true ? ['Far Left', 'Left', 'Center', 'Right', 'Far Right'][index] : null).filter(Boolean)
+    : []
   const updatedLabel = telemetryEntry?.receivedAt ? `Update ${new Date(telemetryEntry.receivedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : 'Menunggu payload'
 
   const sensors = [
@@ -56,10 +60,10 @@ export default function PlantMonitoring({ messages = [], mqttStatus }) {
       title: 'Flame sensor · 5 channel',
       sensor: 'Fire direction',
       unit: '',
-      value: fireDetected === null ? null : fireDetected ? 'ALERT' : 'AMAN',
-      status: fireDetected === null ? 'unavailable' : fireDetected ? 'alert' : 'healthy',
+      value: fireDetected === true ? 'ALERT' : fireLatched === true ? 'RESET' : fireDetected === false ? 'AMAN' : null,
+      status: fireDetected === true ? 'alert' : fireLatched === true ? 'warning' : fireDetected === false ? 'healthy' : 'unavailable',
       detected: fireDetected === true,
-      condition: fireDetected === null ? 'Menunggu data' : fireDetected ? `Api: ${fireDirection}` : 'Normal (5 arah aman)',
+      condition: fireDetected === true ? `Api: ${fireDirection}` : fireLatched === true ? 'Sensor aman · alarm terkunci' : fireDetected === false ? 'Normal (5 arah aman)' : 'Menunggu data',
       updatedAt: updatedLabel,
     },
   ]
@@ -96,7 +100,7 @@ export default function PlantMonitoring({ messages = [], mqttStatus }) {
           <div className="channel-list">
             <div><Thermometer size={16} /><span>DHT22</span><small>{tempVal !== null ? `${tempVal.toFixed(1)}°C · ${humVal?.toFixed(1) ?? '—'}%` : 'Temperature · Humidity'}</small></div>
             <div><Droplets size={16} /><span>Soil moisture</span><small>{soilVal !== null ? `${soilVal.toFixed(1)}% (Tanaman #${(Number(data?.active_plant_index) || 0) + 1})` : 'Soil condition'}</small></div>
-            <div><Flame size={16} /><span>Flame sensor (5 ch)</span><small>{fireDetected === null ? 'Five-channel direction' : fireDetected ? `Alert: ${fireDirection}` : 'All 5 directions clear'}</small></div>
+            <div><Flame size={16} /><span>Flame sensor (5 ch)</span><small>{fireDetected === null ? 'Five-channel direction' : fireDetected ? `Aktif: ${activeFlameChannels.join(', ') || fireDirection}` : fireLatched ? 'Semua kanal aman · alarm perlu di-reset di Robot Control' : 'All 5 directions clear'}</small></div>
           </div>
           <div className="channel-footnote"><Wind size={15} /><span>Data pada halaman ini selalu diperbarui langsung dari payload `florav2/telemetry`.</span></div>
         </GlassCard>

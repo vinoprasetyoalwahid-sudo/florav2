@@ -18,6 +18,41 @@ export function parseSignal(value) {
   return null
 }
 
+export function fireSensorSignal(data) {
+  if (!data || typeof data !== 'object') return null
+  if (Array.isArray(data.fire_channels) && data.fire_channels.length > 0) {
+    const channels = data.fire_channels.map(parseSignal)
+    if (channels.every((channel) => channel !== null)) return channels.some(Boolean)
+  }
+  const parseFireValue = (value) => {
+    const parsed = parseSignal(value)
+    if (parsed !== null) return parsed
+    const label = String(value ?? '').trim().toUpperCase()
+    if (['DETECTED', 'FIRE', 'ALERT', 'HIGH'].includes(label)) return true
+    if (['CLEAR', 'NORMAL', 'SAFE', 'NONE', 'LOW', 'MEDIUM'].includes(label)) return false
+    return null
+  }
+  for (const key of ['fire_detected', 'flame_detected', 'smoke_detected', 'fire_alarm']) {
+    if (Object.prototype.hasOwnProperty.call(data, key)) return parseFireValue(data[key])
+  }
+  for (const key of ['fire_status', 'flame_status', 'fire', 'flame']) {
+    if (!Object.prototype.hasOwnProperty.call(data, key)) continue
+    if ((key === 'fire' || key === 'flame') && typeof data[key] === 'number') continue
+    return parseFireValue(data[key])
+  }
+  return null
+}
+
+export function isFireEmergencyLatched(data) {
+  if (!data || typeof data !== 'object') return null
+  const explicit = parseSignal(data.fire_emergency_latched)
+  if (explicit !== null) return explicit
+  if (typeof data.fsm_state === 'string') return data.fsm_state === 'STATE_FIRE_EMERGENCY'
+  const sensorActive = fireSensorSignal(data)
+  if (data.fire_detected === true && sensorActive === false) return true
+  return null
+}
+
 export function deviceOnlineFrom(message) {
   if (!message) return null
   let status = message.payload.trim().toLowerCase()
