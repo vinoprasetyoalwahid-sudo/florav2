@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { ArrowLeft, ArrowRight, Camera, Clock3, Droplets, Home, MapPin, Power, Radio, Sprout, Square, Waves } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Camera, Clock3, Droplets, MapPin, Power, Radio, Sprout, Square, Waves } from 'lucide-react'
 import GlassCard from '../components/GlassCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import { EmptyState } from '../components/Notice.jsx'
@@ -15,7 +14,6 @@ export default function Irrigation({
   mqttDataTopic = 'florav2/telemetry',
   mqttStatusTopic = 'florav2/status',
 }) {
-  const [wateringPlantSelection, setWateringPlantSelection] = useState(null)
   const ctrl = useMqttCommandCenter({
     mqttStatus,
     mqttMessages,
@@ -32,30 +30,17 @@ export default function Irrigation({
   const soilStatus = ctrl.telemetryFresh && t.soil_status ? String(t.soil_status) : 'UNKNOWN'
   const pumpActive = ctrl.telemetryFresh && t.pump_active === true
   const wateringStatus = ctrl.telemetryFresh && t.watering_status ? String(t.watering_status).replaceAll('_', ' ') : 'STANDBY'
-  const autoEnabled = ctrl.telemetryFresh ? t.auto_watering_enabled !== false : false
   const activePlantIndex = Number.isInteger(Number(t.active_plant_index)) ? Number(t.active_plant_index) : 0
-  const plants = Array.isArray(t.plants) && t.plants.length > 0 ? t.plants : [{ id: activePlantIndex }]
-  const defaultWateringPlant = plants.some((plant) => Number(plant.id) === activePlantIndex)
-    ? activePlantIndex
-    : Number(plants[0].id)
-  const selectedPlantIndex = wateringPlantSelection !== null && plants.some((plant) => Number(plant.id) === wateringPlantSelection)
-    ? wateringPlantSelection
-    : defaultWateringPlant
   const activePlant = `Tanaman #${activePlantIndex + 1}`
-  const selectedPlant = `Tanaman #${selectedPlantIndex + 1}`
-  const wateringCycleActive = ctrl.telemetryFresh && t.fsm_state === 'STATE_WATERING'
-  const wateringRequestAllowed = ['STATE_IDLE', 'STATE_MANUAL'].includes(t.fsm_state)
-  const wateringCalibrated = Number.isFinite(Number(t.max_travel_ms)) && Number(t.max_travel_ms) > 0
-  const virtualPosPct = Number.isFinite(Number(t.virtual_pos_pct)) ? `${Number(t.virtual_pos_pct).toFixed(1)}% (${t.virtual_pos_ms ?? 0} ms)` : 'Belum homed'
+  const virtualPosPct = ctrl.telemetryFresh && Number.isFinite(Number(t.virtual_pos_ms)) ? `Estimasi manual: ${t.virtual_pos_ms} ms` : 'Belum ada estimasi'
   const canOperatePump = ctrl.deviceReady && !ctrl.isFireEmergency && !ctrl.isErrorState
-  const canStartWateringCycle = canOperatePump && wateringCalibrated && wateringRequestAllowed && !wateringCycleActive && !pumpActive
   const canStartManualPump = canOperatePump && ['STATE_IDLE', 'STATE_MANUAL'].includes(t.fsm_state) &&
-    t.motor_state === 'STOPPED' && t.servo_state === 'STOPPED' && !wateringCycleActive && !pumpActive
+    t.motor_state === 'STOPPED' && t.servo_state === 'STOPPED' && !pumpActive
 
   const detailItems = [
     { label: 'Soil condition', value: soilValid ? `${soilStatus} (${soilPercent.toFixed(1)}%)` : 'Awaiting sensor data', icon: Sprout },
-    { label: 'Irrigation mode', value: ctrl.telemetryFresh ? (autoEnabled ? 'Automatic + Manual' : 'Manual only') : 'Not configured', icon: Waves },
-    { label: 'Target plant', value: ctrl.telemetryFresh ? selectedPlant : 'Not assigned', icon: Sprout },
+    { label: 'Irrigation mode', value: ctrl.telemetryFresh ? 'Manual only' : 'Not configured', icon: Waves },
+    { label: 'Active plant', value: ctrl.telemetryFresh ? activePlant : 'Not assigned', icon: Sprout },
     { label: 'Watering point', value: ctrl.telemetryFresh ? virtualPosPct : 'Not assigned', icon: MapPin },
   ]
 
@@ -114,7 +99,7 @@ export default function Irrigation({
             ? 'ESP32 mengunci gerak setelah timeout/batas waktu. Tekan STOP untuk menghapus penguncian.'
             : !ctrl.motorFeedbackAvailable || !ctrl.motorLockStateKnown || !ctrl.limitsKnown
               ? 'Menunggu telemetri motor dan limit switch dari ESP32.'
-              : 'Kontrol carriage terhubung ke FLORA v2. Gunakan tab Robot Control untuk kontrol servo & Teach/Playback.'
+              : 'Kontrol carriage terhubung ke FLORA v2. Gunakan tab Robot Control untuk kontrol servo manual.'
 
   const activeBars = soilPercent === null ? 0 : Math.ceil((soilPercent / 100) * 5)
 
@@ -209,28 +194,7 @@ export default function Irrigation({
 
         <GlassCard className="irrigation-control-card">
           <div className="card-heading"><div><span className="section-eyebrow">CONTROL PANEL</span><h3>Watering controls</h3></div><span className="card-heading__icon"><Power size={17} /></span></div>
-          <div className="disabled-control-note"><span>{!ctrl.telemetryFresh ? 'Menunggu telemetri ESP32.' : autoEnabled ? 'Mode otomatis aktif.' : 'Mode manual aktif. Gunakan tombol di bawah untuk menguji pompa atau menyiram tanaman.'}</span></div>
-          <div className="manual-watering-cycle">
-            <label className="field-label" htmlFor="watering-target">Pilih tanaman untuk siklus manual</label>
-            <select
-              id="watering-target"
-              className="text-input"
-              value={selectedPlantIndex}
-              disabled={!ctrl.telemetryFresh || wateringCycleActive}
-              onChange={(event) => setWateringPlantSelection(Number(event.target.value))}
-            >
-              {plants.map((plant) => <option key={plant.id} value={plant.id}>Tanaman #{Number(plant.id) + 1}</option>)}
-            </select>
-            <button
-              type="button"
-              className="button button-water"
-              disabled={!canStartWateringCycle}
-              onClick={() => { void ctrl.sendCommand(`WATER_PLANT ${selectedPlantIndex}`, `SIKLUS SIRAM ${selectedPlantIndex + 1}`) }}
-            >
-              <Droplets size={16} /> Siram tanaman terpilih
-            </button>
-            <small className="manual-watering-help">{!wateringCalibrated ? 'Kalibrasikan carriage dulu di Robot Control sebelum menjalankan siklus tanaman.' : 'ESP32 mengatur carriage dan pompa, lalu berhenti saat sensor pulih atau batas 5 detik tercapai.'}</small>
-          </div>
+          <div className="disabled-control-note"><span>{!ctrl.telemetryFresh ? 'Menunggu telemetri ESP32.' : 'Mode manual aktif. Siklus penyiraman otomatis dinonaktifkan; gunakan tombol untuk uji relay pompa.'}</span></div>
           <div className="pump-actions">
             <button type="button" className="button button-water" disabled={!canStartManualPump} onClick={() => { void ctrl.sendCommand('PUMP_ON', 'UJI POMPA') }}><Power size={16} /> Uji pompa (5 detik)</button>
             <button type="button" className="button button-water-outline" disabled={mqttStatus !== 'connected'} onClick={() => { void ctrl.sendCommand('PUMP_OFF', 'MATIKAN POMPA') }}><Power size={16} /> Matikan pompa</button>
@@ -246,20 +210,17 @@ export default function Irrigation({
           <p className="manual-motor-description">Tahan tombol arah untuk menggerakkan carriage; lepaskan untuk mengirim STOP. ESP32 menghentikan gerak otomatis bila heartbeat perintah terputus.</p>
 
           <div className="manual-control-buttons" role="group" aria-label="Scanner carriage motor controls">
-            {directionButton('L', 'Left', ArrowLeft, ctrl.limitLeft !== false)}
+            {directionButton('L', 'Left', ArrowLeft, ctrl.limitLeft !== false || pumpActive || t.servo_state !== 'STOPPED')}
             <button type="button" className="manual-stop-button" onClick={ctrl.stopMotorNow}>
               <Square size={16} fill="currentColor" /> <span>STOP MOTOR</span>
             </button>
-            {directionButton('R', 'Right', ArrowRight, ctrl.limitRight !== false)}
+            {directionButton('R', 'Right', ArrowRight, ctrl.limitRight !== false || pumpActive || t.servo_state !== 'STOPPED')}
           </div>
           <p className="manual-control-hint">{controlHint}</p>
 
           <div className="manual-secondary-actions">
             <button type="button" className="manual-capture-button" disabled={!canOperatePump} onClick={() => { void ctrl.sendCommand('CAPTURE', 'CAPTURE PHOTO') }}>
               <Camera size={15} /> Capture Photo
-            </button>
-            <button type="button" className="button button-glass" disabled={!canOperatePump} onClick={() => { void ctrl.sendCommand('HOME', 'HOME X=0') }}>
-              <Home size={15} /> Home (X = 0)
             </button>
             <span><Radio size={13} /> Posisi virtual: <strong>{virtualPosPct}</strong></span>
           </div>

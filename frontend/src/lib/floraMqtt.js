@@ -172,7 +172,7 @@ export function useMqttCommandCenter({
         setDispatchNote(error.message || 'Perintah gagal dikirim.')
       } else if (!updateDispatch && sequence === dispatchSequence.current) {
         setDispatchState('failed')
-        setDispatchNote(`Heartbeat gerak gagal dikirim; ESP32 menghentikan motor saat lease berakhir. ${error.message || ''}`.trim())
+        setDispatchNote(`Heartbeat aktuator gagal dikirim; ESP32 menghentikan gerak saat lease berakhir. ${error.message || ''}`.trim())
       }
     }
   }, [mqttControlTopic, mqttPublish])

@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, BookmarkPlus, Camera, Compass, Droplets, Flame,
-  Home, Play, Power, Radio, Repeat, RotateCcw, Save, ShieldAlert,
-  SlidersHorizontal, Square, Trash2, Video,
+  ArrowLeft, ArrowRight, BookmarkPlus, Camera, Droplets, Flame,
+  Power, Radio, RotateCcw, Save, ShieldAlert, SlidersHorizontal, Square,
 } from 'lucide-react'
 import GlassCard from '../components/GlassCard.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
@@ -30,6 +29,9 @@ export default function RobotControl({
     mqttStatusTopic,
   })
   const [servoSpeedInput, setServoSpeedInput] = useState(50)
+  const [heldServoDirection, setHeldServoDirection] = useState('')
+  const servoHoldRef = useRef({ direction: '', interval: null, transition: null })
+  const mqttPublishRef = useRef(mqttPublish)
 
   const t = ctrl.telemetry || {}
   const fsmState = ctrl.telemetryFresh ? String(t.fsm_state || 'STATE_IDLE') : 'UNKNOWN'
@@ -40,17 +42,10 @@ export default function RobotControl({
   const positionValid = t.position_valid === true
 
   const servoState = ctrl.telemetryFresh ? String(t.servo_state || 'STOPPED') : 'UNKNOWN'
+  const servoCommandLocked = ctrl.telemetryFresh && t.servo_command_locked === true
   const reportedServoSpeed = Number.isFinite(Number(t.servo_speed)) ? Number(t.servo_speed) : 50
   const servoOffsetMs = Number.isFinite(Number(t.servo_offset_ms)) ? Number(t.servo_offset_ms) : 0
   const servoCalibrated = t.servo_calibrated === true
-
-  const recordingActive = t.recording_active === true
-  const recordingSteps = Number.isFinite(Number(t.recording_steps)) ? Number(t.recording_steps) : 0
-  const recordingCapacity = Number.isFinite(Number(t.recording_capacity)) ? Number(t.recording_capacity) : 100
-  const playbackActive = t.playback_active === true
-  const playbackStep = Number.isFinite(Number(t.playback_step)) ? Number(t.playback_step) : 0
-  const autoMode = t.auto_mode === true
-  const autoLoop = t.auto_loop === true
 
   const pumpActive = t.pump_active === true
   const liveFireDetected = fireSensorSignal(t)
@@ -71,6 +66,7 @@ export default function RobotControl({
   }, [ctrl.telemetryFresh, t.servo_speed])
 
   const canSendSafeCmd = ctrl.deviceReady && !ctrl.isFireEmergency && !ctrl.isErrorState
+  const canMoveServo = canSendSafeCmd && t.motor_state === 'STOPPED' && !pumpActive
   const canTestPump = canSendSafeCmd && ['STATE_IDLE', 'STATE_MANUAL'].includes(fsmState) &&
     t.motor_state === 'STOPPED' && servoState === 'STOPPED' && !pumpActive
   const fsmTone = ctrl.isFireEmergency || ctrl.isErrorState
@@ -80,6 +76,100 @@ export default function RobotControl({
       : fsmState === 'STATE_PLAYBACK' || fsmState === 'STATE_AUTO' || fsmState === 'STATE_WATERING' || fsmState === 'STATE_HOMING'
         ? 'active'
         : ctrl.deviceReady ? 'healthy' : 'unavailable'
+
+  useEffect(() => { mqttPublishRef.current = mqttPublish }, [mqttPublish])
+
+  const stopServoHold = useCallback((sendStop = true) => {
+    if (servoHoldRef.current.transition) window.clearTimeout(servoHoldRef.current.transition)
+    if (servoHoldRef.current.interval) window.clearInterval(servoHoldRef.current.interval)
+    servoHoldRef.current.transition = null
+    servoHoldRef.current.interval = null
+    const wasHolding = Boolean(servoHoldRef.current.direction)
+    servoHoldRef.current.direction = ''
+    setHeldServoDirection('')
+    if (wasHolding && sendStop) void ctrl.sendCommand('SERVO_STOP', 'SERVO STOP')
+  }, [ctrl.sendCommand])
+
+  const beginServoHold = useCallback((direction) => {
+    if (!canSendSafeCmd) return
+    const command = `SERVO_${direction}`
+    servoHoldRef.current.direction = direction
+    setHeldServoDirection(direction)
+    void ctrl.sendCommand(command, command.replace('_', ' '))
+    servoHoldRef.current.interval = window.setInterval(() => {
+      void ctrl.sendCommand(command, command.replace('_', ' '), false)
+    }, 450)
+  }, [canSendSafeCmd, ctrl.sendCommand])
+
+  const startServoHold = useCallback((direction) => {
+    if (!canSendSafeCmd || servoHoldRef.current.direction === direction) return
+    if (servoHoldRef.current.transition) window.clearTimeout(servoHoldRef.current.transition)
+    if (servoHoldRef.current.direction) {
+      stopServoHold()
+      servoHoldRef.current.transition = window.setTimeout(() => {
+        servoHoldRef.current.transition = null
+        beginServoHold(direction)
+      }, 150)
+      return
+    }
+    beginServoHold(direction)
+  }, [beginServoHold, canSendSafeCmd, stopServoHold])
+
+  useEffect(() => {
+    if (!canSendSafeCmd && (servoHoldRef.current.direction || servoHoldRef.current.transition)) stopServoHold()
+  }, [canSendSafeCmd, stopServoHold])
+
+  useEffect(() => {
+    const onBlur = () => stopServoHold()
+    const onVisibilityChange = () => { if (document.hidden) stopServoHold() }
+    window.addEventListener('blur', onBlur)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('blur', onBlur)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [stopServoHold])
+
+  useEffect(() => () => {
+    const wasHolding = Boolean(servoHoldRef.current.direction)
+    if (servoHoldRef.current.interval) window.clearInterval(servoHoldRef.current.interval)
+    if (servoHoldRef.current.transition) window.clearTimeout(servoHoldRef.current.transition)
+    if (wasHolding) {
+      Promise.resolve(mqttPublishRef.current(mqttControlTopic, 'SERVO_STOP', { qos: 1, retain: false })).catch(() => {})
+    }
+  }, [mqttControlTopic])
+
+  const servoDirectionButton = (direction, label, Icon) => (
+    <button
+      type="button"
+      className={`manual-direction-button button ${heldServoDirection === direction ? 'is-held' : ''}`}
+      disabled={!canMoveServo}
+      onPointerDown={(event) => {
+        event.preventDefault()
+        try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* Optional pointer capture */ }
+        startServoHold(direction)
+      }}
+      onPointerUp={() => stopServoHold()}
+      onPointerLeave={() => stopServoHold()}
+      onPointerCancel={() => stopServoHold()}
+      onLostPointerCapture={() => stopServoHold()}
+      onKeyDown={(event) => {
+        if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+          event.preventDefault()
+          startServoHold(direction)
+        }
+      }}
+      onKeyUp={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          stopServoHold()
+        }
+      }}
+      aria-label={`Tahan untuk memutar servo ke ${label.toLowerCase()}`}
+    >
+      <Icon size={15} /> Servo {label}
+    </button>
+  )
 
   const directionButton = (direction, label, Icon, blocked) => (
     <button
@@ -118,12 +208,11 @@ export default function RobotControl({
       <section className="robot-hero">
         <div>
           <span className="section-eyebrow"><SlidersHorizontal size={13} /> FLORA v2 ACTUATOR COMMAND DECK</span>
-          <h2>Precision motion,<br /><em>manual &amp; taught.</em></h2>
-          <p>Kendalikan linear carriage, servo 360°, Teach &amp; Playback, kalibrasi koordinat tanaman, pompa, dan kamera melalui MQTT.</p>
+          <h2>Precision motion,<br /><em>manual control.</em></h2>
+          <p>Kendalikan linear carriage, servo 360°, relay pompa, dan kamera lewat tombol manual. Urutan gerak otomatis sementara dinonaktifkan.</p>
           <div className="hero-status-row">
             <StatusBadge status={fsmTone} label={`FSM · ${fsmState}`} />
             <StatusBadge status={ctrl.deviceReady ? 'connected' : 'offline'} label={ctrl.deviceReady ? 'ESP32 Online' : 'ESP32 Offline / Menunggu'} />
-            {recordingActive && <StatusBadge status="warning" label={`RECORDING (${recordingSteps}/${recordingCapacity})`} />}
           </div>
         </div>
         <div className="robot-hero__actions">
@@ -173,15 +262,15 @@ export default function RobotControl({
               <span className="section-eyebrow">LINEAR CARRIAGE &amp; HOMING</span>
               <h3>Pergerakan Motor DC &amp; Koordinat Virtual</h3>
             </div>
-            <StatusBadge status={isHomed && positionValid ? 'healthy' : 'warning'} label={isHomed && positionValid ? `Homed · ${t.homing_status || 'HOMED'}` : (t.homing_status || 'Needs Homing')} />
+            <StatusBadge status={isHomed && positionValid ? 'healthy' : 'warning'} label={isHomed && positionValid ? `Position ready · ${t.homing_status || 'HOMED'}` : 'Manual position · uncalibrated'} />
           </div>
 
           <div className="manual-control-buttons" role="group" aria-label="Kontrol manual carriage">
-            {directionButton('L', 'Left', ArrowLeft, ctrl.limitLeft !== false)}
+            {directionButton('L', 'Left', ArrowLeft, ctrl.limitLeft !== false || pumpActive || servoState !== 'STOPPED')}
             <button type="button" className="manual-stop-button" disabled={mqttStatus !== 'connected'} onClick={ctrl.stopMotorNow}>
               <Square size={16} fill="currentColor" /> <span>STOP MOTOR</span>
             </button>
-            {directionButton('R', 'Right', ArrowRight, ctrl.limitRight !== false)}
+            {directionButton('R', 'Right', ArrowRight, ctrl.limitRight !== false || pumpActive || servoState !== 'STOPPED')}
           </div>
 
           <div className="virtual-pos-panel">
@@ -195,18 +284,12 @@ export default function RobotControl({
               <div className="virtual-pos-fill" style={{ width: `${virtualPosPct}%` }} />
             </div>
             <div className="virtual-pos-actions">
-              <button type="button" className="button button-leaf" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('HOME', 'HOME X=0') }}>
-                <Home size={15} /> Home (X = 0)
-              </button>
-              <button type="button" className="button button-glass" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('AUTO_CALIBRATE', 'AUTO CALIBRATE') }}>
-                <Compass size={15} /> Auto Calibrate Span
-              </button>
               <span className="limit-pill-group">
                 <i className={`limit-state limit-state--${ctrl.limitLeft === null ? 'unknown' : ctrl.limitLeft ? 'active' : 'inactive'}`}>L: {ctrl.limitLeft === null ? 'UNKNOWN' : ctrl.limitLeft ? 'ACTIVE' : 'FREE'}</i>
                 <i className={`limit-state limit-state--${ctrl.limitRight === null ? 'unknown' : ctrl.limitRight ? 'active' : 'inactive'}`}>R: {ctrl.limitRight === null ? 'UNKNOWN' : ctrl.limitRight ? 'ACTIVE' : 'FREE'}</i>
               </span>
             </div>
-            <small className="robot-note">Posisi virtual dihitung dari durasi jalan motor (millis) tanpa encoder fisik; lakukan Homing bila posisi bergeser.</small>
+            <small className="robot-note">Mode manual: motor berhenti saat tombol dilepas, koneksi putus, limit switch tersentuh, atau durasi jalan mencapai 15 detik. Posisi hanya estimasi tanpa encoder.</small>
           </div>
         </GlassCard>
 
@@ -218,19 +301,15 @@ export default function RobotControl({
               <h3>Kontrol Servo Kamera / Nozzle</h3>
               <p>Mengatur arah putaran dan kecepatan PWM; tidak memiliki sensor sudut absolut.</p>
             </div>
-            <StatusBadge status={servoState === 'STOPPED' ? 'healthy' : 'active'} label={servoState} />
+            <StatusBadge status={servoCommandLocked ? 'warning' : servoState === 'UNKNOWN' ? 'unavailable' : servoState === 'STOPPED' ? 'healthy' : 'active'} label={servoCommandLocked ? 'MAX RUN · RELEASE TO RESET' : servoState} />
           </div>
 
           <div className="servo-control-row">
-            <button type="button" className="button button-glass" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('SERVO_LEFT', 'SERVO LEFT') }}>
-              <ArrowLeft size={15} /> Servo Left
-            </button>
-            <button type="button" className="button button-leaf" disabled={mqttStatus !== 'connected'} onClick={() => { void ctrl.sendCommand('SERVO_STOP', 'SERVO STOP') }}>
+            {servoDirectionButton('LEFT', 'Left', ArrowLeft)}
+            <button type="button" className="button button-leaf" disabled={mqttStatus !== 'connected'} onClick={() => { stopServoHold(false); void ctrl.sendCommand('SERVO_STOP', 'SERVO STOP') }}>
               <Square size={14} /> Stop Servo
             </button>
-            <button type="button" className="button button-glass" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('SERVO_RIGHT', 'SERVO RIGHT') }}>
-              Servo Right <ArrowRight size={15} />
-            </button>
+            {servoDirectionButton('RIGHT', 'Right', ArrowRight)}
           </div>
 
           <div className="servo-speed-box">
@@ -260,61 +339,26 @@ export default function RobotControl({
           </div>
 
           <div className="servo-ref-row">
-            <button type="button" className="button button-glass" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('SERVO_HOME', 'SERVO HOME') }}>
-              <Home size={14} /> Servo Home
-            </button>
             <button type="button" className="button button-glass" disabled={!canSendSafeCmd} onClick={() => { void ctrl.sendCommand('SAVE_CENTER', 'SAVE CENTER') }}>
               <Save size={14} /> Save Center
             </button>
           </div>
           <small className="robot-note">
-            Referensi: {servoCalibrated ? `Terkalibrasi (estimasi offset ${servoOffsetMs} ms)` : 'Belum dikalibrasi — posisikan manual lalu klik Save Center'}.
+            Tahan tombol arah untuk memutar servo; lepaskan untuk berhenti. Jika berhenti pada batas 15 detik, lepaskan tombol untuk reset. Referensi: {servoCalibrated ? `estimasi offset ${servoOffsetMs} ms` : 'posisikan manual lalu klik Save Center'}.
           </small>
         </GlassCard>
 
-        {/* 3. Teach & Playback + Auto Mode */}
+        {/* 3. Manual-only mode */}
         <GlassCard className="robot-card">
           <div className="card-heading">
             <div>
-              <span className="section-eyebrow">TEACH &amp; PLAYBACK</span>
-              <h3>Rekam &amp; Jalankan Gerakan</h3>
-              <p>Rekam aksi manual motor/servo (tersimpan di NVS Preferences.h, maks. {recordingCapacity} langkah).</p>
+              <span className="section-eyebrow">OPERATING MODE</span>
+              <h3>Kontrol manual saja</h3>
+              <p>Homing, rekam, playback, dan siklus penyiraman otomatis sementara dinonaktifkan.</p>
             </div>
-            <StatusBadge
-              status={recordingActive ? 'warning' : playbackActive || autoMode ? 'active' : 'healthy'}
-              label={recordingActive ? 'RECORDING' : playbackActive ? `STEP ${playbackStep}/${recordingSteps}` : `${recordingSteps} STEPS`}
-            />
+            <StatusBadge status="healthy" label="MANUAL ONLY" />
           </div>
-
-          <div className="teach-button-grid">
-            <button type="button" className="button button-water" disabled={!canSendSafeCmd || recordingActive} onClick={() => { void ctrl.sendCommand('REC_START', 'REC_START') }}>
-              <Video size={14} /> Rec Start
-            </button>
-            <button type="button" className="button button-water-outline" disabled={!ctrl.deviceReady || !recordingActive} onClick={() => { void ctrl.sendCommand('REC_STOP', 'REC_STOP') }}>
-              <Square size={14} /> Rec Stop
-            </button>
-            <button type="button" className="button button-leaf" disabled={!canSendSafeCmd || recordingActive || recordingSteps === 0} onClick={() => { void ctrl.sendCommand('SAVE_RECORD', 'SAVE_RECORD') }}>
-              <Save size={14} /> Save Record
-            </button>
-            <button type="button" className="button button-glass" disabled={!canSendSafeCmd || recordingActive || recordingSteps === 0} onClick={() => { void ctrl.sendCommand('DELETE_RECORD', 'DELETE_RECORD') }}>
-              <Trash2 size={14} /> Delete Record
-            </button>
-          </div>
-
-          <div className="teach-button-grid">
-            <button type="button" className="button button-leaf" disabled={!canSendSafeCmd || recordingActive || recordingSteps === 0} onClick={() => { void ctrl.sendCommand('PLAY_RECORD', 'PLAY_RECORD') }}>
-              <Play size={14} /> Play Once
-            </button>
-            <button type="button" className="button button-glass" disabled={!canSendSafeCmd || recordingActive || recordingSteps === 0} onClick={() => { void ctrl.sendCommand('MODE_AUTO_LOOP', 'MODE_AUTO_LOOP') }}>
-              <Repeat size={14} /> Auto Loop
-            </button>
-            <button type="button" className="button button-water-outline" disabled={!ctrl.deviceReady || (!playbackActive && !autoMode)} onClick={() => { void ctrl.sendCommand('STOP_AUTO', 'STOP_AUTO') }}>
-              <Square size={14} /> Stop Auto / Play
-            </button>
-          </div>
-          <small className="robot-note">
-            Mode Otomatis: {autoMode ? (autoLoop ? 'Looping aktif' : 'Jalan sekali') : 'Standby'}. Limit switch tetap mengawal keamanan saat playback.
-          </small>
+          <small className="robot-note">Servo, relay pompa, dan carriage hanya merespons tombol manual. Flame safety dan limit switch tetap aktif.</small>
         </GlassCard>
 
         {/* 4. Kamera ESP32-CAM & Pompa + 5-Channel Flame */}
@@ -363,8 +407,8 @@ export default function RobotControl({
           <div className="card-heading">
             <div>
               <span className="section-eyebrow">MULTI-PLANT TARGETS</span>
-              <h3>Koordinat Virtual &amp; Penyiraman Tanaman</h3>
-              <p>Gerakkan carriage ke posisi pot lalu simpan koordinatnya untuk penyiraman presisi.</p>
+              <h3>Koordinat Virtual Tanaman</h3>
+              <p>Gerakkan carriage secara manual ke posisi pot lalu simpan perkiraan koordinatnya.</p>
             </div>
           </div>
 
@@ -388,14 +432,6 @@ export default function RobotControl({
                       onClick={() => { void ctrl.sendCommand(`SAVE_PLANT ${id}`, `SAVE_PLANT ${id + 1}`) }}
                     >
                       <BookmarkPlus size={14} /> Simpan Pos
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-water"
-                      disabled={!canSendSafeCmd}
-                      onClick={() => { void ctrl.sendCommand(`WATER_PLANT ${id}`, `WATER_PLANT ${id + 1}`) }}
-                    >
-                      <Droplets size={14} /> Siram
                     </button>
                   </div>
                 </div>
